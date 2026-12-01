@@ -127,9 +127,35 @@ class Worklog:
             http(self.api, self.h, {"op": "mutation", "payload": {"mutations": mutations[i:i + 50]}})
 
 
+def check(wl: Worklog, jira: list[dict], users: dict, since: date) -> None:
+    """Hours per user and day: Jira vs Worklog (entries typed by hand in Worklog count on the Worklog side only)."""
+    names = {uid: n for n, uid in users.items()}
+    j: dict[tuple, int] = {}
+    for w in jira:
+        uid = users.get(norm(w["author"]))
+        j[(uid if uid is not None else w["author"], w["started"][:10])] = j.get((uid if uid is not None else w["author"], w["started"][:10]), 0) + w["seconds"]
+    w_: dict[tuple, int] = {}
+    for r in wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'"):
+        k = (r["user_id"], r["started_at"][:10])
+        w_[k] = w_.get(k, 0) + r["seconds"]
+    diffs = [(k, j.get(k, 0), w_.get(k, 0)) for k in sorted(set(j) | set(w_), key=str) if j.get(k, 0) != w_.get(k, 0)]
+    per_user: dict = {}
+    for (u, _), sec in j.items():
+        per_user.setdefault(u, [0, 0])[0] += sec
+    for (u, _), sec in w_.items():
+        per_user.setdefault(u, [0, 0])[1] += sec
+    print(f"Since {since}: hours per user (Jira / Worklog)")
+    for u, (a_, b_) in sorted(per_user.items(), key=lambda x: str(x[0])):
+        print(f"  {names.get(u, u)!s:<22} {a_ / 3600:7.2f} / {b_ / 3600:7.2f} {'' if a_ == b_ else '  <-- differs'}")
+    print(f"Days that differ: {len(diffs)}")
+    for (u, d), a_, b_ in diffs[:30]:
+        print(f"  {d}  {names.get(u, u)!s:<22} Jira {a_ / 3600:5.2f} h  Worklog {b_ / 3600:5.2f} h")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write to Worklog (default: dry run)")
+    ap.add_argument("--check", action="store_true", help="compare hours per user and day (Jira vs Worklog), write nothing")
     ap.add_argument("--since", help="YYYY-MM-DD (default: day before the newest Worklog entry)")
     a = ap.parse_args()
 
@@ -143,6 +169,9 @@ def main() -> None:
 
     jira = jira_fetch(since)
     users = {norm(u["display_name"]): u["id"] for u in wl.mask("lookup.users")}
+    if a.check:
+        check(wl, jira, users, since)
+        return
     existing = wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'")
     known = {w["external_id"] for w in existing if w.get("external_id")}
     unsynced: dict[tuple, dict] = {}

@@ -97,7 +97,25 @@ The UI mainly reads `reports.worklogs` (a list with user, task, project and link
 
 ## Deployment to hosting
 
-`bin/deploy.sh` uploads the code to `apps/worklog/` and the public entry point to `www/worklog/` (it changes nothing else on the account). `config/env.local.php` with the database credentials and `jwt_secret` must exist first. The API then runs at `https://<domain>/worklog/api.php`.
+Worklog runs at https://worklog.androsoft.cz/ (hosting ftp.androsoft.cz, explicit FTPS only).
+
+```bash
+bin/deploy.sh --dry-run   # list what would be uploaded
+bin/deploy.sh             # upload; never deletes anything on the server
+```
+
+- The script uses the `ftp-deploy` helper (`~/.claude/skills/ftp-deploy/scripts/ftp-lib.sh`): TLS is forced for login and data, the certificate chain is verified and the server certificate must match a pinned SHA-256 fingerprint. There is no plain-FTP fallback.
+- No credentials are in this repo. Host, user, pin and the remote folder (`FTP_WORKLOG_DIR`) are in `~/.config/androsoft-deploy/ftp.env`; the password is in the macOS Keychain (service `androsoft-ftp`).
+- The server layout is flat: code and public files share one document root (`/androsoft_cz/worklog`). `api.php` finds `lib/` and `config/` next to itself locally (`public/` as document root) and on the server alike.
+- The server keeps its own `config/env.local.php` (database and `jwt_secret`); the script never uploads it. For a first-time setup, upload it once with `WORKLOG_ENV_LOCAL=/path/to/env.local.php bin/deploy.sh`.
+- `database/` (schema, admin script) and `bin/` are not uploaded.
+
+### Security notes
+
+- `deploy/root.htaccess` becomes the root `.htaccess`: no directory listing, `Authorization` passed to PHP, security headers (HSTS, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP `frame-ancestors`).
+- `deploy/deny.htaccess` is uploaded into `config/` and `lib/` (`Require all denied`), because they sit inside the document root. Moving them above the document root would be safer if the hosting offers a folder there.
+- `api.php` has an error guard: the host forces `display_errors=On`, so errors are logged and never printed; a fatal error returns a generic JSON 500.
+- `database/create-admin.sql` holds the admin password hash and is git-ignored. Do not upload it, and change the admin password if it was ever reachable from the web.
 
 ## Not in the MVP (on purpose)
 

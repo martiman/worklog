@@ -1,0 +1,2 @@
+# Not web-accessible (deployed into config/, lib/ and database/ by bin/deploy.sh)
+Require all denied

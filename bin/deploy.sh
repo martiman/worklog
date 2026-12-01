@@ -1,45 +1,41 @@
 #!/usr/bin/env bash
-# Deploy Worklog over FTPS. Touches only apps/worklog and www/worklog under the FTP target dir
-# (no --delete, nothing else on the account is changed).
+# Deploy Worklog to worklog.androsoft.cz over FTPS using the shared ftp-deploy helper.
+# Never deletes anything on the server. Always run with --dry-run first.
 #
-#   Code    -> <FTP_TARGET_DIR>/apps/worklog/   (lib, config, database, public)
-#   Public  -> <FTP_TARGET_DIR>/www/worklog/    (api.php stub, so the existing domain docroot works)
+#   bin/deploy.sh --dry-run     show what would be uploaded
+#   bin/deploy.sh               upload (changes the live site: ask first)
 #
-# Credentials: FTP_HOST FTP_PORT FTP_USERNAME FTP_PASSWORD FTP_TARGET_DIR, taken from the env or
-# from the file in DEPLOY_ENV (default: ../shape/php/scripts/set-deploy-env.sh).
-# config/env.local.php (DB + JWT) must exist locally; it is uploaded with the code.
+# Connection settings (host, user, certificate pin, FTP_WORKLOG_DIR) live outside the repo in
+# ~/.config/androsoft-deploy/ftp.env, the password in the macOS Keychain; see ~/.claude/skills/ftp-deploy.
+# ftp-lib.sh forces TLS, verifies the certificate chain and checks the pinned fingerprint.
+#
+# Server layout is flat: code and public files share one document root. config/, lib/ (and database/ if
+# ever uploaded) are shielded by a deny .htaccess; api.php finds lib/ and config/ next to itself.
+# The server keeps its own config/env.local.php (database + JWT secret): it is NEVER uploaded unless
+# WORKLOG_ENV_LOCAL points at a file to upload (first-time setup only).
+# database/ (schema, admin script) and bin/ are not uploaded.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ENV_FILE="${DEPLOY_ENV:-../shape/php/scripts/set-deploy-env.sh}"
-[ -f "$ENV_FILE" ] && source "$ENV_FILE"
-: "${FTP_HOST:?}" "${FTP_PORT:?}" "${FTP_USERNAME:?}" "${FTP_PASSWORD:?}" "${FTP_TARGET_DIR:?}"
-[ -f config/env.local.php ] || { echo "config/env.local.php missing (copy env.example.php)" >&2; exit 1; }
-grep -qE "CHANGE-ME|FILL-IN" config/env.local.php && { echo "config/env.local.php still contains placeholders" >&2; exit 1; }
+DRY=""; [ "${1:-}" = "--dry-run" ] && DRY="--dry-run"
+source "${FTP_LIB:-$HOME/.claude/skills/ftp-deploy/scripts/ftp-lib.sh}"
+: "${FTP_WORKLOG_DIR:?FTP_WORKLOG_DIR is empty in $ENV_FILE}"
 
 STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/apps/worklog" "$STAGE/www/worklog"
-cp -R lib config database public "$STAGE/apps/worklog/"
-rm -f "$STAGE/apps/worklog/config/env.example.php"
-cat > "$STAGE/www/worklog/api.php" <<'PHP'
-<?php
-require __DIR__ . '/../../apps/worklog/public/api.php';
-PHP
-# Frontend (static, linked Vue + Ant Design from CDN): cache-bust app files with a build stamp.
+cp -R lib config "$STAGE/"
+rm -f "$STAGE/config/env.example.php" "$STAGE/config/env.local.php"
+if [ -n "${WORKLOG_ENV_LOCAL:-}" ]; then
+  grep -qE "CHANGE-ME|FILL-IN" "$WORKLOG_ENV_LOCAL" && { echo "$WORKLOG_ENV_LOCAL still contains placeholders" >&2; exit 1; }
+  cp "$WORKLOG_ENV_LOCAL" "$STAGE/config/env.local.php"
+fi
+cp public/api.php public/app.js public/app.css public/docs.js "$STAGE/"
+# Frontend: cache-bust app files with a build stamp.
 V="$(date +%s)"
-cp public/app.js public/app.css public/docs.js "$STAGE/www/worklog/"
-sed -e "s#app.js\"#app.js?v=$V\"#" -e "s#app.css\"#app.css?v=$V\"#" -e "s#docs.js\"#docs.js?v=$V\"#" public/index.html > "$STAGE/www/worklog/index.html"
-cat > "$STAGE/www/worklog/.htaccess" <<'HT'
-SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
-HT
+sed -e "s#app.js\"#app.js?v=$V\"#" -e "s#app.css\"#app.css?v=$V\"#" -e "s#docs.js\"#docs.js?v=$V\"#" public/index.html > "$STAGE/index.html"
+cp deploy/root.htaccess "$STAGE/.htaccess"
+cp deploy/deny.htaccess "$STAGE/config/.htaccess"
+cp deploy/deny.htaccess "$STAGE/lib/.htaccess"
 
-lftp -e "
-  set net:max-retries 2; set net:timeout 25;
-  set ftp:passive-mode true; set ftp:ssl-force true; set ftp:ssl-protect-data true;
-  set ssl:verify-certificate false; set xfer:clobber on;
-  open -p ${FTP_PORT} -u ${FTP_USERNAME},${FTP_PASSWORD} ${FTP_HOST};
-  mkdir -p ${FTP_TARGET_DIR}/apps/worklog ${FTP_TARGET_DIR}/www/worklog;
-  mirror -R --parallel=1 $STAGE/apps/worklog ${FTP_TARGET_DIR}/apps/worklog;
-  mirror -R --parallel=1 $STAGE/www/worklog ${FTP_TARGET_DIR}/www/worklog;
-  bye" >/dev/null
-echo "Deployed. App: https://<domain>/worklog/  API: https://<domain>/worklog/api.php"
+# lftp echoes URLs with credentials in dry-run output: redact them.
+ftp_lftp "mirror -R --parallel=1 $DRY --exclude-glob .DS_Store $STAGE ${FTP_WORKLOG_DIR};" 2>&1 | sed -E 's#(ftp://)[^@ ]*@#\1***@#g'
+echo "Done${DRY:+ (dry run)}: Worklog -> ${FTP_HOST}:${FTP_WORKLOG_DIR} (https://worklog.androsoft.cz/)"

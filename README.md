@@ -1,5 +1,20 @@
 # Worklog
 
+> Simple time tracking for developers, with a REST/OData API and web UI built on the Shape library.
+
+**Worklog** is time tracking for development teams. A developer logs what they worked on and for how long in one line (`APS-2232 1h30m fix export`). Managers get overviews by project, developer and month, including costs. Entries can be created through the web UI, the REST/OData API or an MCP server, so an AI assistant can log time too.
+
+- **Quick entry and inline editing** in the entry list, with filters, search and CSV export for Excel
+- **Reports** by period, project and person; for admins also costs based on hourly rates with history
+- **Roles:** a user sees and edits only their own entries, an admin sees the whole team
+- **Issues from a tracker** (Jira for now) are created automatically from the key; the model allows for other trackers and for pushing worklogs back
+- **No build step and no Composer:** PHP + MySQL, Vue 3 and Ant Design from a CDN, runs on shared hosting; the database schema is the API definition
+- **Czech and English** UI, light and dark mode
+
+---
+
+*Dokumentace níže je česky.*
+
 MVP evidence worklogů vývojářů: single-tenant REST/OData API postavené na [Shape](../shape) (DB-first). Schéma v `database/schema.sql` je API.
 
 ## Struktura

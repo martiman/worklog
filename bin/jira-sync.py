@@ -106,10 +106,14 @@ class Worklog:
         self.h = {"Authorization": "Bearer " + r["access_token"]}
 
     def get(self, path: str) -> list[dict]:
+        """GET a table with an OData query; pages through results unless the query has its own $top."""
+        q = lambda p: urllib.parse.quote(p, safe="/?=&$'(),:")
+        if "$top=" in path:
+            return http(f"{self.api}/{q(path)}", self.h)["value"]
         out, skip = [], 0
         while True:
             sep = "&" if "?" in path else "?"
-            rows = http(f"{self.api}/{path}{sep}$top=1000&$skip={skip}", self.h)["value"]
+            rows = http(f"{self.api}/{q(path)}{sep}$top=1000&$skip={skip}", self.h)["value"]
             out += rows
             if len(rows) < 1000:
                 return out

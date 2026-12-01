@@ -124,7 +124,10 @@ class Worklog:
 
     def mutate(self, mutations: list[dict]) -> None:
         for i in range(0, len(mutations), 50):
-            http(self.api, self.h, {"op": "mutation", "payload": {"mutations": mutations[i:i + 50]}})
+            r = http(self.api, self.h, {"op": "mutation", "payload": {"mutations": mutations[i:i + 50]}})
+            if not isinstance(r, dict) or r.get("error") or r.get("errors"):
+                sys.exit(f"Worklog refused the write: {json.dumps(r)[:400]}")
+            print(f"  wrote {min(i + 50, len(mutations))}/{len(mutations)}")
 
 
 def check(wl: Worklog, jira: list[dict], users: dict, since: date) -> None:
@@ -223,7 +226,11 @@ def main() -> None:
                        "description": w["text"][:1000] or None, "external_id": w["id"], "synced_at": now}}
              for w, uid, _ in todo]
     wl.mutate(muts)
-    print(f"Done: {len(todo)} added, {len(adopted)} adopted, {len(new_issues)} issues created.")
+    stored = {w["external_id"] for w in wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'") if w.get("external_id")}
+    missing = [w["id"] for w, _, _ in todo + adopted if w["id"] not in stored]
+    if missing:
+        sys.exit(f"Write NOT confirmed: {len(missing)} of {len(todo) + len(adopted)} Jira worklogs are not in Worklog (e.g. {missing[:5]}).")
+    print(f"Verified in Worklog. Done: {len(todo)} added, {len(adopted)} adopted, {len(new_issues)} issues created.")
 
 
 if __name__ == "__main__":

@@ -102,4 +102,6 @@ The UI mainly reads `reports.worklogs` (a list with user, task, project and link
 ## Not in the MVP (on purpose)
 
 - Pushing worklogs to Jira (the schema has `external_id` and `synced_at` for when it is needed).
-- User management through the API (users are created with a script), MCP, multi-tenancy.
+- User management through the API (users are created with a script) and multi-tenancy.
+
+The MCP server is built in: it is served at `/api.php?mcp` (streamable HTTP, same login and roles as the API), see the MCP page in the web UI.

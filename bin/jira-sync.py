@@ -113,11 +113,11 @@ class Worklog:
         out, skip = [], 0
         while True:
             sep = "&" if "?" in path else "?"
-            rows = http(f"{self.api}/{q(path)}{sep}$top=1000&$skip={skip}", self.h)["value"]
+            rows = http(f"{self.api}/{q(path)}{sep}$top=200&$skip={skip}", self.h)["value"]
             out += rows
-            if len(rows) < 1000:
+            if len(rows) < 200:
                 return out
-            skip += 1000
+            skip += 200
 
     def mask(self, name: str, **params) -> list[dict]:
         return http(f"{self.api}/_/{name}" + ("?" + urllib.parse.urlencode(params) if params else ""), self.h)["value"]

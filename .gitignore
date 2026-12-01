@@ -1,0 +1,16 @@
+config/env.local.php
+config/env.*.php
+!config/env.example.php
+.shape/
+.DS_Store
+*.sqlite
+local/
+
+# secrets and local data: never commit
+database/create-admin.sql
+set-deploy-env.sh
+*.env
+.env*
+*.pem
+*.key
+*.log

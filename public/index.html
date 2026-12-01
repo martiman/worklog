@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trafinoil Worklog</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2040%2040'%3E%3Ccircle%20cx='20'%20cy='20'%20r='19'%20fill='%23ebcd41'/%3E%3Cpath%20d='M20%206.5c5.2%206.5%208.8%2010.4%208.8%2015.4a8.8%208.8%200%200%201-17.6%200C11.2%2016.9%2014.8%2013%2020%206.5z'%20fill='%232d4156'/%3E%3Crect%20x='14.4'%20y='23.2'%20width='3.2'%20height='4.4'%20rx='.8'%20fill='%23ebcd41'/%3E%3Crect%20x='18.4'%20y='19.8'%20width='3.2'%20height='7.8'%20rx='.8'%20fill='%23ebcd41'/%3E%3Crect%20x='22.4'%20y='16.2'%20width='3.2'%20height='11.4'%20rx='.8'%20fill='%23ebcd41'/%3E%3C/svg%3E">
+  <script>
+    // Apply saved/system theme and language before first paint (no flash).
+    (function () {
+      try {
+        var th = localStorage.getItem('wl_theme') || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', th);
+        document.documentElement.lang = localStorage.getItem('wl_lang') || 'cs';
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Lato:wght@700;900&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ant-design-vue@4.2.6/dist/reset.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <svg class="bg-circuit" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+<g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+<path d="M820 260 L820 274 M820 274 L820 354 L820 414 L820 474 L860 474 L840 454 M840 260 L840 274 M840 274 L840 294 M860 260 L860 274 M860 274 L860 294 L860 354 M880 200 L880 186 M880 260 L880 274 M880 274 L880 354 L880 434 L880 514 L880 594 L880 634 M900 200 L900 186 M900 186 L900 166 M920 200 L920 186 M920 260 L920 274 M800 220 L786 220 M786 220 L746 220 L746 200 L726 200 L726 160 M940 220 L954 220 M800 240 L786 240 M786 240 L726 240 L706 240 L626 240 L546 240 L546 260 M1220 830 L1220 844 M1220 844 L1220 904 L1220 944 L1240 944 L1240 984 M1240 830 L1240 844 M1260 720 L1260 706 M1260 706 L1260 686 L1260 646 M1260 830 L1260 844 M1260 844 L1260 884 L1240 884 M1200 740 L1186 740 M1200 760 L1186 760 M1186 760 L1146 760 L1126 760 L1106 760 L1066 760 L1066 800 M1290 760 L1304 760 M1304 760 L1344 760 L1384 760 L1384 800 L1384 880 L1344 880 M1200 780 L1186 780 M1186 780 L1146 780 M1290 780 L1304 780 M1200 800 L1186 800 M1186 800 L1126 800 L1086 800 M1290 800 L1304 800 M1304 800 L1364 800 M280 540 L280 526 M280 526 L280 466 L280 406 L220 406 L200 406 L200 446 L200 526 M280 600 L280 614 M280 614 L280 634 L260 634 L180 634 L180 714 L180 754 M320 540 L320 526 M320 600 L320 614 M320 614 L320 634 L360 634 M340 540 L340 526 M360 540 L360 526 M360 600 L360 614 M380 560 L394 560 M394 560 L454 560 L534 560 L574 560 L494 480 L474 460 L394 380 L474 380 M380 580 L394 580 M1300 420 L1300 406 M1300 530 L1300 544 M1300 544 L1300 604 L1300 684 L1380 684 L1460 684 L1500 684 M1320 530 L1320 544 M1320 544 L1320 584 L1320 604 M1340 420 L1340 406 M1340 530 L1340 544 M1340 544 L1340 624 L1320 624 M1370 440 L1384 440 M1384 440 L1444 440 L1484 440 M1280 460 L1266 460 M1266 460 L1186 460 L1146 460 L1086 460 M1370 460 L1384 460 M1384 460 L1444 460 L1444 540 L1524 540 M1280 480 L1266 480 M1266 480 L1226 480 M1370 480 L1384 480 M1384 480 L1424 480 M1370 500 L1384 500 M1384 500 L1424 500 M1040 720 L1040 706 M1040 790 L1040 804 M1060 720 L1060 706 M1060 706 L1060 666 L1060 586 M1060 790 L1060 804 M1080 720 L1080 706 M1080 706 L1080 646 L1080 586 L1120 626 M1080 790 L1080 804 M1100 720 L1100 706 M1100 706 L1100 646 L1100 626 M1020 740 L1006 740 M1006 740 L966 740 L886 740 L886 760 L886 820 M1020 760 L1006 760 M1120 760 L1134 760 M420 120 L420 106 M420 106 L420 66 L420 46 M420 180 L420 194 M440 120 L440 106 M440 106 L440 66 L440 46 M440 180 L440 194 M440 194 L440 254 L440 294 M460 120 L460 106 M460 180 L460 194 M460 194 L460 234 M480 120 L480 106 M500 120 L500 106 M520 120 L520 106 M520 180 L520 194 M520 194 L520 274 L460 274 M400 140 L386 140 M386 140 L346 140 L326 140 L266 140 L206 140 L186 140 L186 100 L186 60 M540 140 L554 140 M554 140 L614 140 L594 120 M540 160 L554 160 M554 160 L614 160 L694 160 M560 760 L560 746 M560 746 L560 666 L540 666 L520 666 L520 586 M560 870 L560 884 M560 884 L560 964 L620 964 L640 964 L700 964 M580 760 L580 746 M580 870 L580 884 M580 884 L580 944 L640 944 L700 944 M600 760 L600 746 M600 746 L600 666 L620 686 L660 726 M630 780 L644 780 M644 780 L664 780 M540 800 L526 800 M526 800 L446 800 L386 800 L386 860 M630 800 L644 800 M644 800 L724 800 L664 740 M540 820 L526 820 M630 820 L644 820 M644 820 L704 820 L784 820 L864 820 M630 840 L644 840 M740 720 L740 706 M740 830 L740 844 M740 844 L740 904 L820 904 L820 944 L880 944 L920 944 L1000 944 M760 720 L760 706 M760 706 L760 646 L760 606 M780 720 L780 706 M780 706 L780 666 L780 626 L780 586 M780 830 L780 844 M780 844 L780 884 M720 740 L706 740 M706 740 L686 740 M810 740 L824 740 M824 740 L864 740 M720 760 L706 760 M720 800 L706 800 M140 250 L140 264 M100 160 L86 160 M86 160 L6 160 L6 200 L66 200 M190 160 L204 160 M204 160 L264 160 L264 200 M100 180 L86 180 M86 180 L66 180 L26 180 M190 180 L204 180 M204 180 L244 180 M100 200 L86 200 M190 200 L204 200 M204 200 L244 200 L244 220 L224 220 M100 220 L86 220 M190 220 L204 220 M460 700 L500 740 L500 680 L460 680 L420 680 L360 680 L360 660 M1060 500 L1120 500 L1100 480 M1080 400 L1080 440 L1000 440 L920 440 L920 420 L920 380 L900 380 L900 300 M300 40 L300 20 L260 20 L200 20 M1520 900 L1520 860 L1440 860 L1400 860 M1140 640 L1140 660 L1160 660 M280 780 L320 780 L400 780 L420 780 L500 780 M760 540 L760 580 M1080 560 L1000 480 L920 560 L900 540 M60 540 L100 580 L100 560 M1180 640 L1240 640 M1440 760 L1440 800 L1440 840 L1420 840 L1400 840 M1460 580 L1400 580 L1400 640 L1400 660 L1480 660 L1520 660 L1480 620 L1460 600 M280 900 L280 820 L280 800 M400 420 L340 420 L300 420 L300 400 L300 340 L300 300 L300 260 L280 260 L280 240 L280 160 M1440 900 L1440 880 L1400 880 M340 80 L340 20 L380 60 L400 80 M1540 260 L1540 200 L1560 220 L1580 240 M1380 940 L1380 900 L1300 900 L1260 900 M340 480 L360 500 L400 460 L420 440 M1540 840 L1540 760 L1580 800 M40 500 L20 500 M1000 820 L1040 820 L1100 820 L1100 840 L1100 920 L1040 920 L1040 960 L1100 960 L1180 960 M780 360 L780 340 L780 300 M220 840 L240 840 L240 880 L260 880 M640 280 L640 320 L640 380 L580 380 L580 340 L580 280 L580 260 M1060 180 L1120 180 L1080 140 L1100 140 L1180 140 L1120 80 L1080 40 M1200 120 L1200 200 L1200 280 L1200 340 M680 640 L620 640 L620 560 L620 500 L620 480 M1000 620 L980 620 L980 640 L980 700 M1500 800 L1500 840 M360 240 L420 240 L420 280 L380 280 L340 280 L340 320 L380 320 M1180 940 L1200 940 M280 340 L280 300 M1020 300 L1000 300 L940 300 L920 300 M300 800 L360 860 M200 80 L200 100"/>
+<rect x="800" y="200" width="140" height="60" rx="4"/><rect x="810" y="210" width="120" height="40" rx="2" stroke-width=".8"/><circle cx="818" cy="218" r="3" stroke-width=".8"/>
+<rect x="1200" y="720" width="90" height="110" rx="4"/><rect x="1210" y="730" width="70" height="90" rx="2" stroke-width=".8"/><circle cx="1218" cy="738" r="3" stroke-width=".8"/>
+<rect x="240" y="540" width="140" height="60" rx="4"/><rect x="250" y="550" width="120" height="40" rx="2" stroke-width=".8"/><circle cx="258" cy="558" r="3" stroke-width=".8"/>
+<rect x="1280" y="420" width="90" height="110" rx="4"/><rect x="1290" y="430" width="70" height="90" rx="2" stroke-width=".8"/><circle cx="1298" cy="438" r="3" stroke-width=".8"/>
+<rect x="1020" y="720" width="100" height="70" rx="4"/><rect x="1030" y="730" width="80" height="50" rx="2" stroke-width=".8"/><circle cx="1038" cy="738" r="3" stroke-width=".8"/>
+<rect x="400" y="120" width="140" height="60" rx="4"/><rect x="410" y="130" width="120" height="40" rx="2" stroke-width=".8"/><circle cx="418" cy="138" r="3" stroke-width=".8"/>
+<rect x="540" y="760" width="90" height="110" rx="4"/><rect x="550" y="770" width="70" height="90" rx="2" stroke-width=".8"/><circle cx="558" cy="778" r="3" stroke-width=".8"/>
+<rect x="720" y="720" width="90" height="110" rx="4"/><rect x="730" y="730" width="70" height="90" rx="2" stroke-width=".8"/><circle cx="738" cy="738" r="3" stroke-width=".8"/>
+<rect x="100" y="140" width="90" height="110" rx="4"/><rect x="110" y="150" width="70" height="90" rx="2" stroke-width=".8"/><circle cx="118" cy="158" r="3" stroke-width=".8"/>
+<circle cx="840" cy="454" r="4.5"/>
+<circle cx="840" cy="294" r="4.5"/>
+<circle cx="900" cy="166" r="4.5"/>
+<circle cx="546" cy="260" r="4.5"/>
+<circle cx="1240" cy="984" r="4.5"/>
+<circle cx="1260" cy="646" r="4.5"/>
+<circle cx="1240" cy="884" r="4.5"/>
+<circle cx="1146" cy="780" r="4.5"/>
+<circle cx="1086" cy="800" r="4.5"/>
+<circle cx="1364" cy="800" r="4.5"/>
+<circle cx="200" cy="526" r="4.5"/>
+<circle cx="360" cy="634" r="4.5"/>
+<circle cx="1500" cy="684" r="4.5"/>
+<circle cx="1320" cy="604" r="4.5"/>
+<circle cx="1320" cy="624" r="4.5"/>
+<circle cx="1484" cy="440" r="4.5"/>
+<circle cx="1524" cy="540" r="4.5"/>
+<circle cx="1424" cy="500" r="4.5"/>
+<circle cx="1120" cy="626" r="4.5"/>
+<circle cx="440" cy="294" r="4.5"/>
+<circle cx="460" cy="234" r="4.5"/>
+<circle cx="460" cy="274" r="4.5"/>
+<circle cx="694" cy="160" r="4.5"/>
+<circle cx="520" cy="586" r="4.5"/>
+<circle cx="700" cy="964" r="4.5"/>
+<circle cx="700" cy="944" r="4.5"/>
+<circle cx="664" cy="780" r="4.5"/>
+<circle cx="386" cy="860" r="4.5"/>
+<circle cx="664" cy="740" r="4.5"/>
+<circle cx="1000" cy="944" r="4.5"/>
+<circle cx="760" cy="606" r="4.5"/>
+<circle cx="780" cy="586" r="4.5"/>
+<circle cx="780" cy="884" r="4.5"/>
+<circle cx="864" cy="740" r="4.5"/>
+<circle cx="360" cy="660" r="4.5"/>
+<circle cx="1100" cy="480" r="4.5"/>
+<circle cx="900" cy="300" r="4.5"/>
+<circle cx="200" cy="20" r="4.5"/>
+<circle cx="1160" cy="660" r="4.5"/>
+<circle cx="760" cy="580" r="4.5"/>
+<circle cx="1240" cy="640" r="4.5"/>
+<circle cx="280" cy="800" r="4.5"/>
+<circle cx="400" cy="80" r="4.5"/>
+<circle cx="1580" cy="240" r="4.5"/>
+<circle cx="1260" cy="900" r="4.5"/>
+<circle cx="420" cy="440" r="4.5"/>
+<circle cx="1580" cy="800" r="4.5"/>
+<circle cx="20" cy="500" r="4.5"/>
+<circle cx="1180" cy="960" r="4.5"/>
+<circle cx="780" cy="300" r="4.5"/>
+<circle cx="260" cy="880" r="4.5"/>
+<circle cx="1200" cy="340" r="4.5"/>
+<circle cx="980" cy="700" r="4.5"/>
+<circle cx="1500" cy="840" r="4.5"/>
+<circle cx="380" cy="320" r="4.5"/>
+<circle cx="280" cy="300" r="4.5"/>
+<circle cx="360" cy="860" r="4.5"/>
+<circle cx="200" cy="100" r="4.5"/>
+</g><g fill="currentColor"><circle cx="860" cy="354" r="2.6"/><circle cx="880" cy="634" r="2.6"/><circle cx="726" cy="160" r="2.6"/><circle cx="1066" cy="800" r="2.6"/><circle cx="1344" cy="880" r="2.6"/><circle cx="180" cy="754" r="2.6"/><circle cx="474" cy="380" r="2.6"/><circle cx="1086" cy="460" r="2.6"/><circle cx="1226" cy="480" r="2.6"/><circle cx="1424" cy="480" r="2.6"/><circle cx="1060" cy="586" r="2.6"/><circle cx="1100" cy="626" r="2.6"/><circle cx="886" cy="820" r="2.6"/><circle cx="420" cy="46" r="2.6"/><circle cx="440" cy="46" r="2.6"/><circle cx="186" cy="60" r="2.6"/><circle cx="594" cy="120" r="2.6"/><circle cx="660" cy="726" r="2.6"/><circle cx="864" cy="820" r="2.6"/><circle cx="686" cy="740" r="2.6"/><circle cx="66" cy="200" r="2.6"/><circle cx="264" cy="200" r="2.6"/><circle cx="26" cy="180" r="2.6"/><circle cx="244" cy="180" r="2.6"/><circle cx="224" cy="220" r="2.6"/><circle cx="1400" cy="860" r="2.6"/><circle cx="500" cy="780" r="2.6"/><circle cx="900" cy="540" r="2.6"/><circle cx="100" cy="560" r="2.6"/><circle cx="1400" cy="840" r="2.6"/><circle cx="1460" cy="600" r="2.6"/><circle cx="280" cy="160" r="2.6"/><circle cx="1400" cy="880" r="2.6"/><circle cx="580" cy="260" r="2.6"/><circle cx="1080" cy="40" r="2.6"/><circle cx="620" cy="480" r="2.6"/><circle cx="1200" cy="940" r="2.6"/><circle cx="920" cy="300" r="2.6"/></g></svg>
+  <div id="app"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.38/dist/vue.global.prod.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/dayjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/customParseFormat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/weekday.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/localeData.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/weekOfYear.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/weekYear.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/advancedFormat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/plugin/quarterOfYear.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dayjs@1.11.13/locale/cs.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ant-design-vue@4.2.6/dist/antd.min.js"></script>
+  <script src="docs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -88,6 +88,20 @@ curl -s "$B/_/reports.byUser?from=2026-11-01&to=2026-12-01" -H "Authorization: B
 
 The UI mainly reads `reports.worklogs` (a list with user, task, project and link) and `lookup.users` / `lookup.issues` (lookups for the form). Other reports: `reports.byUser`, `byProject`, `byIssue`, `byDay`. Time is in seconds. Description of everything: `GET /api.php?manifest`.
 
+## Importing worklogs from Jira
+
+`bin/jira-sync.py` pulls worklogs from Jira (read only) into Worklog through its API, for the whole team. It is a dry run unless you pass `--apply`.
+
+```bash
+export JIRA_EMAIL=... JIRA_API_TOKEN=...          # Jira Cloud login
+export WORKLOG_USER=... WORKLOG_PASSWORD=...      # Worklog admin
+bin/jira-sync.py                # preview
+bin/jira-sync.py --apply        # write
+bin/jira-sync.py --since 2026-11-01
+```
+
+Each Jira worklog id is stored in `worklogs.external_id`, so re-runs never duplicate. A hand-typed entry with the same user, issue, day and duration is adopted rather than duplicated. Jira authors are matched to Worklog users by display name; unmatched authors are listed and skipped. Missing issues are created. By default it starts the day before the newest Worklog entry.
+
 ## Roles and data visibility
 
 - `user`: sees and writes **only their own worklogs** (row scope `user_id` = their `users.id`, the `self` option in Shape); `user_id` can be omitted and is filled in automatically, a foreign value is rejected (`SCOPE_MISMATCH`). The `reports.*` reports count only their own worklogs. They read issues, projects and trackers and write issues.

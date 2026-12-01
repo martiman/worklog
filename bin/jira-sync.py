@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Pull worklogs from Jira into Worklog (Jira is only read; Worklog is written through its API).
+
+  bin/jira-sync.py                    dry run: show what would be added
+  bin/jira-sync.py --apply            write it
+  bin/jira-sync.py --since 2026-11-01 start from a date (default: day before the newest Worklog entry)
+
+Environment (nothing is stored in the repo):
+  JIRA_EMAIL, JIRA_API_TOKEN          Jira Cloud login (read access)
+  WORKLOG_USER, WORKLOG_PASSWORD      Worklog ADMIN login (to write for everyone)
+  WORKLOG_API   default https://worklog.androsoft.cz/api.php
+  JIRA_SITE     default trafinoil.atlassian.net      JIRA_PROJECTS  default APS,DS
+
+Rules: every Jira worklog is identified by its Jira id in worklogs.external_id, so re-runs never duplicate.
+An entry typed by hand in Worklog (same user, issue, day and duration, no external_id) is adopted instead
+of duplicated. Jira authors are matched to Worklog users by display name (accents/case ignored); authors
+without a Worklog user are listed and skipped. Missing issues are created (tracker + project by key prefix).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import sys
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+
+
+def norm(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c)).casefold().strip()
+
+
+def need(name: str) -> str:
+    v = os.environ.get(name)
+    if not v:
+        sys.exit(f"Set {name} (see the header of this script).")
+    return v
+
+
+def http(url: str, headers: dict, body: dict | None = None) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Accept": "application/json", "Content-Type": "application/json", **headers},
+                                 method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"HTTP {e.code} from {url.split('?')[0]}: {e.read()[:300].decode(errors='replace')}")
+
+
+# ── Jira ─────────────────────────────────────────────────────────────────────
+def jira_fetch(since: date) -> list[dict]:
+    site = os.environ.get("JIRA_SITE", "trafinoil.atlassian.net")
+    projects = os.environ.get("JIRA_PROJECTS", "APS,DS")
+    auth = {"Authorization": "Basic " + base64.b64encode(f"{need('JIRA_EMAIL')}:{need('JIRA_API_TOKEN')}".encode()).decode()}
+    jql = f'project IN ({projects}) AND worklogDate >= "{since}"'
+    issues, token = [], None
+    while True:
+        body = {"jql": jql, "maxResults": 100, "fields": ["summary"]}
+        if token:
+            body["nextPageToken"] = token
+        d = http(f"https://{site}/rest/api/3/search/jql", auth, body)
+        issues += d["issues"]
+        token = d.get("nextPageToken")
+        if not token:
+            break
+
+    def worklogs(it: dict) -> list[dict]:
+        rows, at = [], 0
+        while True:
+            d = http(f"https://{site}/rest/api/3/issue/{it['key']}/worklog?startAt={at}&maxResults=1000", auth)
+            for w in d["worklogs"]:
+                if w["started"][:10] >= str(since):
+                    rows.append({"id": str(w["id"]), "key": it["key"], "title": it["fields"]["summary"],
+                                 "author": w["author"]["displayName"], "started": w["started"][:19].replace("T", " "),
+                                 "seconds": int(w["timeSpentSeconds"]), "text": adf_text(w.get("comment"))})
+            at += len(d["worklogs"])
+            if not d["worklogs"] or at >= d["total"]:
+                return rows
+
+    with ThreadPoolExecutor(8) as ex:
+        return [w for rows in ex.map(worklogs, issues) for w in rows]
+
+
+def adf_text(node) -> str:
+    """Plain text of a Jira rich-text comment."""
+    if not node:
+        return ""
+    if isinstance(node, str):
+        return node
+    if node.get("type") == "text":
+        return node.get("text", "")
+    return " ".join(p for p in (adf_text(c) for c in node.get("content", [])) if p)
+
+
+# ── Worklog ──────────────────────────────────────────────────────────────────
+class Worklog:
+    def __init__(self) -> None:
+        self.api = os.environ.get("WORKLOG_API", "https://worklog.androsoft.cz/api.php")
+        r = http(self.api, {}, {"op": "auth.token", "payload": {"email": need("WORKLOG_USER"), "password": need("WORKLOG_PASSWORD")}})
+        self.h = {"Authorization": "Bearer " + r["access_token"]}
+
+    def get(self, path: str) -> list[dict]:
+        out, skip = [], 0
+        while True:
+            sep = "&" if "?" in path else "?"
+            rows = http(f"{self.api}/{path}{sep}$top=1000&$skip={skip}", self.h)["value"]
+            out += rows
+            if len(rows) < 1000:
+                return out
+            skip += 1000
+
+    def mask(self, name: str, **params) -> list[dict]:
+        return http(f"{self.api}/_/{name}" + ("?" + urllib.parse.urlencode(params) if params else ""), self.h)["value"]
+
+    def mutate(self, mutations: list[dict]) -> None:
+        for i in range(0, len(mutations), 50):
+            http(self.api, self.h, {"op": "mutation", "payload": {"mutations": mutations[i:i + 50]}})
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--apply", action="store_true", help="write to Worklog (default: dry run)")
+    ap.add_argument("--since", help="YYYY-MM-DD (default: day before the newest Worklog entry)")
+    a = ap.parse_args()
+
+    wl = Worklog()
+    if a.since:
+        since = date.fromisoformat(a.since)
+    else:
+        newest = wl.get("worklogs?$orderby=started_at desc&$top=1")
+        since = (datetime.fromisoformat(newest[0]["started_at"]).date() - timedelta(days=1)) if newest else date.today() - timedelta(days=30)
+    print(f"Since {since}")
+
+    jira = jira_fetch(since)
+    users = {norm(u["display_name"]): u["id"] for u in wl.mask("lookup.users")}
+    existing = wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'")
+    known = {w["external_id"] for w in existing if w.get("external_id")}
+    unsynced: dict[tuple, dict] = {}
+    for w in existing:
+        if not w.get("external_id"):
+            unsynced.setdefault((w["user_id"], w["issue_id"], w["started_at"][:10], w["seconds"]), w)
+
+    tracker = next((t for t in wl.get("issue_trackers") if t["type"] == "jira"), None)
+    if not tracker:
+        sys.exit("No Jira tracker in Worklog (issue_trackers).")
+    projects = {p["code"]: p["id"] for p in wl.get("projects")}
+    issues = {i["external_key"]: i["id"] for i in wl.get(f"issues?$filter=tracker_id eq {tracker['id']}")}
+
+    todo, skipped_authors, adopted = [], {}, []
+    new_issues: dict[str, dict] = {}
+    for w in sorted(jira, key=lambda x: x["started"]):
+        if w["id"] in known:
+            continue
+        uid = users.get(norm(w["author"]))
+        if uid is None:
+            skipped_authors[w["author"]] = skipped_authors.get(w["author"], 0) + 1
+            continue
+        if w["key"] not in issues:
+            new_issues[w["key"]] = {"tracker_id": tracker["id"], "external_key": w["key"], "title": w["title"][:500],
+                                    "project_id": projects.get(w["key"].split("-")[0])}
+        iid = issues.get(w["key"])
+        match = unsynced.pop((uid, iid, w["started"][:10], w["seconds"]), None) if iid else None
+        (adopted if match else todo).append((w, uid, match))
+
+    print(f"Jira worklogs since then: {len(jira)}, already in Worklog: {sum(1 for w in jira if w['id'] in known)}")
+    print(f"To add: {len(todo)}, to adopt (hand-typed duplicates): {len(adopted)}, new issues: {len(new_issues)}")
+    for who, n in skipped_authors.items():
+        print(f"  skipped {n} from '{who}': no matching Worklog user")
+    for w, uid, _ in todo[:15]:
+        print(f"  + {w['started']}  {w['key']:<9} {w['seconds'] / 3600:5.2f} h  {w['author']}")
+    if len(todo) > 15:
+        print(f"  … and {len(todo) - 15} more")
+    if not a.apply:
+        print("Dry run. Add --apply to write.")
+        return
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if new_issues:
+        wl.mutate([{"table": "issues", "action": "insert", "data": d} for d in new_issues.values()])
+        issues = {i["external_key"]: i["id"] for i in wl.get(f"issues?$filter=tracker_id eq {tracker['id']}")}
+    muts = [{"table": "worklogs", "action": "update", "filter": {"id": m["id"]}, "data": {"external_id": w["id"], "synced_at": now}}
+            for w, _, m in adopted]
+    muts += [{"table": "worklogs", "action": "insert",
+              "data": {"user_id": uid, "issue_id": issues[w["key"]], "started_at": w["started"], "seconds": w["seconds"],
+                       "description": w["text"][:1000] or None, "external_id": w["id"], "synced_at": now}}
+             for w, uid, _ in todo]
+    wl.mutate(muts)
+    print(f"Done: {len(todo)} added, {len(adopted)} adopted, {len(new_issues)} issues created.")
+
+
+if __name__ == "__main__":
+    main()

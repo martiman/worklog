@@ -9,7 +9,7 @@ Environment (nothing is stored in the repo):
   JIRA_EMAIL, JIRA_API_TOKEN          Jira Cloud login (read access)
   WORKLOG_USER, WORKLOG_PASSWORD      Worklog ADMIN login (to write for everyone)
   WORKLOG_API   default https://worklog.androsoft.cz/api.php
-  JIRA_SITE     default trafinoil.atlassian.net      JIRA_PROJECTS  default APS,DS
+  JIRA_SITE     default trafinoil.atlassian.net      JIRA_PROJECTS  default APS,SUP,DS,DIG (APS, HelpDesk, Dispečer, DigiTeam)
 
 Rules: every Jira worklog is identified by its Jira id in worklogs.external_id, so re-runs never duplicate.
 An entry typed by hand in Worklog (same user, issue, day and duration, no external_id) is adopted instead
@@ -56,7 +56,7 @@ def http(url: str, headers: dict, body: dict | None = None) -> dict:
 # ── Jira ─────────────────────────────────────────────────────────────────────
 def jira_fetch(since: date) -> list[dict]:
     site = os.environ.get("JIRA_SITE", "trafinoil.atlassian.net")
-    projects = os.environ.get("JIRA_PROJECTS", "APS,DS")
+    projects = os.environ.get("JIRA_PROJECTS", "APS,SUP,DS,DIG")
     auth = {"Authorization": "Basic " + base64.b64encode(f"{need('JIRA_EMAIL')}:{need('JIRA_API_TOKEN')}".encode()).decode()}
     jql = f'project IN ({projects}) AND worklogDate >= "{since}"'
     issues, token = [], None
@@ -96,6 +96,12 @@ def adf_text(node) -> str:
     if node.get("type") == "text":
         return node.get("text", "")
     return " ".join(p for p in (adf_text(c) for c in node.get("content", [])) if p)
+
+
+def jira_project_name(key: str) -> str:
+    site = os.environ.get("JIRA_SITE", "trafinoil.atlassian.net")
+    auth = {"Authorization": "Basic " + base64.b64encode(f"{need('JIRA_EMAIL')}:{need('JIRA_API_TOKEN')}".encode()).decode()}
+    return http(f"https://{site}/rest/api/3/project/{key}", auth).get("name", key)
 
 
 # ── Worklog ──────────────────────────────────────────────────────────────────
@@ -205,6 +211,9 @@ def main() -> None:
         (adopted if match else todo).append((w, uid, match))
 
     print(f"Jira worklogs since then: {len(jira)}, already in Worklog: {sum(1 for w in jira if w['id'] in known)}")
+    mp = sorted({k.split("-")[0] for k in new_issues} - set(projects))
+    if mp:
+        print(f"New projects to create: {', '.join(mp)}")
     print(f"To add: {len(todo)}, to adopt (hand-typed duplicates): {len(adopted)}, new issues: {len(new_issues)}")
     for who, n in skipped_authors.items():
         print(f"  skipped {n} from '{who}': no matching Worklog user")
@@ -216,6 +225,13 @@ def main() -> None:
         print("Dry run. Add --apply to write.")
         return
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    missing_projects = sorted({k.split("-")[0] for k in new_issues} - set(projects))
+    if missing_projects:
+        wl.mutate([{"table": "projects", "action": "insert", "data": {"code": c, "name": jira_project_name(c)[:200]}} for c in missing_projects])
+        projects = {p["code"]: p["id"] for p in wl.get("projects")}
+        for d in new_issues.values():
+            d["project_id"] = projects.get(d["external_key"].split("-")[0])
+        print(f"  created projects: {', '.join(missing_projects)}")
     if new_issues:
         wl.mutate([{"table": "issues", "action": "insert", "data": d} for d in new_issues.values()])
         issues = {i["external_key"]: i["id"] for i in wl.get(f"issues?$filter=tracker_id eq {tracker['id']}")}

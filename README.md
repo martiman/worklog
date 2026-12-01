@@ -90,7 +90,7 @@ The UI mainly reads `reports.worklogs` (a list with user, task, project and link
 
 ## Importing worklogs from Jira
 
-`bin/jira-sync.py` pulls worklogs from Jira (read only) into Worklog through its API, for the whole team. It is a dry run unless you pass `--apply`.
+`bin/jira-sync.py` pulls worklogs from Jira (read only) into Worklog through its API, for the whole team (projects APS, SUP HelpDesk, DS Dispečer, DIG DigiTeam; override with `JIRA_PROJECTS`). It is a dry run unless you pass `--apply`.
 
 ```bash
 export JIRA_EMAIL=... JIRA_API_TOKEN=...          # Jira Cloud login

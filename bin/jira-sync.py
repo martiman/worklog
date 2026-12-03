@@ -159,6 +159,18 @@ def check(wl: Worklog, jira: list[dict], users: dict, since: date) -> None:
     print(f"Days that differ: {len(diffs)}")
     for (u, d), a_, b_ in diffs[:30]:
         print(f"  {d}  {names.get(u, u)!s:<22} Jira {a_ / 3600:5.2f} h  Worklog {b_ / 3600:5.2f} h")
+    # Entry-level detail for the differing days.
+    keys = {i["id"]: i["external_key"] for i in wl.get("issues")}
+    rows = wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'")
+    print("Detail (J = Jira worklog id, W = Worklog row id / external_id; 'hand' = typed in Worklog, not from Jira):")
+    for (u, d), _, _ in diffs[:30]:
+        print(f"  {d} {names.get(u, u)}")
+        for w in jira:
+            if users.get(norm(w["author"])) == u and w["started"][:10] == d:
+                print(f"    J {w['id']:<8} {w['key']:<9} {w['started'][11:16]} {w['seconds'] / 3600:5.2f} h")
+        for r in rows:
+            if r["user_id"] == u and r["started_at"][:10] == d:
+                print(f"    W {r['id']}/{r.get('external_id') or 'hand'} {keys.get(r['issue_id'], '-'):<9} {r['started_at'][11:16]} {r['seconds'] / 3600:5.2f} h")
 
 
 def main() -> None:

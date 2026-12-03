@@ -21,10 +21,11 @@ $scoped = static function (array $masks): array {
 return [
     'access' => [
         // Everyone logged in can read the catalogue and work with worklogs.
-        'worklogs'       => ['read' => ['admin', 'user'], 'write' => ['admin', 'user']],
-        'issues'         => ['read' => ['admin', 'user'], 'write' => ['admin', 'user']],
-        'projects'       => ['read' => ['admin', 'user'], 'write' => ['admin']],
-        'issue_trackers' => ['read' => ['admin', 'user'], 'write' => ['admin']],
+        // user = hours only; user_costs = the same plus the cost of their own hours; admin = everything.
+        'worklogs'       => ['read' => ['admin', 'user', 'user_costs'], 'write' => ['admin', 'user', 'user_costs']],
+        'issues'         => ['read' => ['admin', 'user', 'user_costs'], 'write' => ['admin', 'user', 'user_costs']],
+        'projects'       => ['read' => ['admin', 'user', 'user_costs'], 'write' => ['admin']],
+        'issue_trackers' => ['read' => ['admin', 'user', 'user_costs'], 'write' => ['admin']],
         // Hourly rates (with history) and the costs derived from them are visible to admins only.
         'user_rates'     => ['read' => ['admin'], 'write' => ['admin']],
     ],
@@ -60,7 +61,7 @@ return [
                         {SCOPE}
                       ORDER BY w.started_at DESC, w.id DESC',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'row_scopes' => ['user_id'],
             'description' => 'Worklogs in the period [from, to) with user, issue key + link, project and text (feeds the UI grid and dashboard).',
         ],
@@ -71,7 +72,7 @@ return [
                         {SCOPE}
                       GROUP BY u.id, u.display_name ORDER BY seconds DESC',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'row_scopes' => ['user_id'],
             'description' => 'Total logged seconds per user in the period [from, to).',
         ],
@@ -84,7 +85,7 @@ return [
                         {SCOPE}
                       GROUP BY p.id, p.code, p.name ORDER BY seconds DESC',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'row_scopes' => ['user_id'],
             'description' => 'Total logged seconds per project in the period [from, to); project comes from the issue or the worklog.',
         ],
@@ -95,7 +96,7 @@ return [
                         {SCOPE}
                       GROUP BY i.id, i.external_key, t.base_url ORDER BY seconds DESC',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'row_scopes' => ['user_id'],
             'description' => 'Total logged seconds per issue in the period [from, to).',
         ],
@@ -106,24 +107,25 @@ return [
                         {SCOPE}
                       GROUP BY DATE(w.started_at), w.user_id ORDER BY day, w.user_id',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'row_scopes' => ['user_id'],
             'description' => 'Logged seconds per day and user in the period [from, to).',
         ],
-    ]) + [
-        // Cost per worklog (admin only): seconds x the rate valid on the worklog's date. cost is NULL when no rate applies yet.
+        // Cost per worklog (admin: everyone's, user_costs: own only; role user never gets it): seconds x the rate valid on the worklog's date. cost is NULL when no rate applies yet.
         'reports.costs' => [
             'sql' => 'SELECT w.id, w.user_id, COALESCE(r.hourly_rate, ' . $defaultHourlyRate . ') AS hourly_rate, (r.id IS NULL) AS is_default,
                              ROUND(w.seconds / 3600 * COALESCE(r.hourly_rate, ' . $defaultHourlyRate . '), 2) AS cost
                       FROM worklogs w
                       LEFT JOIN user_rates r ON r.user_id = w.user_id
                         AND r.valid_from = (SELECT MAX(r2.valid_from) FROM user_rates r2 WHERE r2.user_id = w.user_id AND r2.valid_from <= DATE(w.started_at))
-                      WHERE w.started_at >= :from AND w.started_at < :to',
+                      WHERE w.started_at >= :from AND w.started_at < :to
+                        {SCOPE}',
             'params' => ['from' => ['type' => 'string', 'required' => true], 'to' => ['type' => 'string', 'required' => true]],
-            'roles' => ['admin'],
-            'row_scopes' => false,
-            'description' => 'Admin only: cost of each worklog in [from, to) = seconds x the hourly rate valid on its date (default rate when the user has none).',
+            'roles' => ['admin', 'user_costs'],
+            'row_scopes' => ['user_id'],
+            'description' => 'Admin (all) and user_costs (own only): cost of each worklog in [from, to) = seconds x the hourly rate valid on its date (default rate when the user has none).',
         ],
+    ]) + [
         'lookup.defaultRate' => [
             'sql' => 'SELECT ' . $defaultHourlyRate . ' AS hourly_rate',
             'params' => [],
@@ -140,7 +142,7 @@ return [
         'lookup.issues' => [
             'sql' => 'SELECT i.id, i.external_key AS issue, i.project_id FROM issues i ORDER BY i.id DESC',
             'params' => [],
-            'roles' => ['admin', 'user'],
+            'roles' => ['admin', 'user', 'user_costs'],
             'description' => 'All known issues (id, key, project) for the issue picker.',
         ],
     ],

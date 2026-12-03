@@ -15,7 +15,7 @@
   const EN = {
     // shell / navigation
     'Přehled': 'Overview', 'Záznamy': 'Entries', 'Nový záznam': 'New entry', 'Rozbalit menu': 'Expand menu', 'Sbalit menu': 'Collapse menu',
-    'Administrátor': 'Administrator', 'Člen týmu': 'Team member', 'Změnit heslo': 'Change password', 'Odhlásit se': 'Sign out',
+    'Administrátor': 'Administrator', 'Člen týmu s náklady': 'Team member with costs', 'Člen týmu': 'Team member', 'Změnit heslo': 'Change password', 'Odhlásit se': 'Sign out',
     'Tmavý režim': 'Dark mode', 'Světlý režim': 'Light mode',
     // login
     'Přihlášení': 'Sign in', 'Pokračujte do aplikace Worklog': 'Continue to the Worklog app', 'Přihlašovací jméno': 'Login name', 'Heslo': 'Password',
@@ -169,6 +169,8 @@
     auth.user = c ? { id: Number(c.sub), name: c.name || c.email, login: c.email, role: c.role } : null;
   }
   const isAdmin = () => auth.user && auth.user.role === 'admin';
+  // costs: admin sees everyone's, role user_costs only their own; role user sees hours only
+  const canSeeCosts = () => !!auth.user && (auth.user.role === 'admin' || auth.user.role === 'user_costs');
 
   class ApiError extends Error {
     constructor(err) { super(err.message || t('Chyba')); this.code = err.code; this.hint = err.hint; }
@@ -370,16 +372,16 @@
         <div class="page-head">
           <h1>{{ t('Přehled') }}</h1>
           <a-segmented v-model:value="period" :options="rangeOptions" />
-          <a-segmented v-if="admin" v-model:value="metric" :options="metricOptions" />
+          <a-segmented v-if="canCost" v-model:value="metric" :options="metricOptions" />
           <span class="grow"></span>
           <a-select v-if="admin" v-model:value="member" style="width:240px" show-search option-filter-prop="label"
                     :options="memberOptions" :placeholder="t('Celý tým')" />
         </div>
-        <a-alert v-if="admin && ratesMissing" type="warning" show-icon style="margin-bottom:12px" :message="t('Individuální sazby nejsou k dispozici (chybí migrace), počítá se s výchozí sazbou.')" />
+        <a-alert v-if="canCost && ratesMissing" type="warning" show-icon style="margin-bottom:12px" :message="t('Individuální sazby nejsou k dispozici (chybí migrace), počítá se s výchozí sazbou.')" />
         <a-spin :spinning="loading">
           <div class="kpis">
             <div class="card kpi"><h3>{{ t('Odpracováno') }}</h3><div class="val">{{ fmtH(totalSec) }}</div><div class="sub">{{ scopeLabel }}</div></div>
-            <div v-if="admin" class="card kpi"><h3>{{ t('Náklady') }}</h3><div class="val">{{ fmtMoney(totalCost) }}</div><div class="sub">{{ t('průměrná sazba {rate}', { rate: fmtRate(totalSec ? totalCost / (totalSec / 3600) : 0) }) }}</div></div>
+            <div v-if="canCost" class="card kpi"><h3>{{ t('Náklady') }}</h3><div class="val">{{ fmtMoney(totalCost) }}</div><div class="sub">{{ t('průměrná sazba {rate}', { rate: fmtRate(totalSec ? totalCost / (totalSec / 3600) : 0) }) }}</div></div>
             <div class="card kpi"><h3>{{ t('Záznamů') }}</h3><div class="val">{{ rows.length }}</div><div class="sub">{{ periodLabel }}</div></div>
             <div class="card kpi"><h3>{{ avgTitle }}</h3><div class="val">{{ fmtV(avg) }}</div><div class="sub">{{ isTeam && admin ? t('celý tým') : t('člen') }}</div></div>
             <div v-if="isTeam && admin" class="card kpi"><h3>{{ t('Aktivních členů') }}</h3><div class="val">{{ memberRows.length }}</div><div class="sub">{{ t('průměr {a} / člen', { a: fmtV(memberRows.length ? total / memberRows.length : 0) }) }}</div></div>
@@ -432,6 +434,7 @@
       </div>`,
     setup() {
       const admin = computed(() => isAdmin());
+      const canCost = computed(() => canSeeCosts());
       const period = ref('6');
       // admins start on costs by developer (the most telling view); everyone else sees hours by project
       const metric = ref(isAdmin() ? 'cost' : 'hours');
@@ -465,9 +468,9 @@
           const from = range.value[0].format('YYYY-MM-DD'), to = range.value[1].format('YYYY-MM-DD');
           raw.value = await loadWorklogs(from, to);
           costs.value = {}; ratesMissing.value = false;
-          if (admin.value) {
+          if (canCost.value) {
             try {
-              defaultRate.value = ((await getMask('lookup.defaultRate'))[0] || {}).hourly_rate ?? defaultRate.value;
+              if (admin.value) defaultRate.value = ((await getMask('lookup.defaultRate'))[0] || {}).hourly_rate ?? defaultRate.value;
               const map = {};
               (await getMask('reports.costs', { from, to })).forEach((c) => { map[c.id] = c.cost; });
               costs.value = map;
@@ -478,11 +481,11 @@
       watch([period, () => ui.version], load);
       onMounted(load);
 
-      // rows with their cost (admin only; elsewhere cost stays 0 and is never shown)
-      const all = computed(() => (admin.value
+      // rows with their cost (admin and user_costs; elsewhere cost stays 0 and is never shown)
+      const all = computed(() => (canCost.value
         ? raw.value.map((r) => ({ ...r, cost: ratesMissing.value ? r.seconds / 3600 * defaultRate.value : (costs.value[r.id] ?? 0) }))
         : raw.value));
-      const isCost = computed(() => admin.value && metric.value === 'cost');
+      const isCost = computed(() => canCost.value && metric.value === 'cost');
       const val = (r) => (isCost.value ? r.cost : r.seconds);
       const fmtV = (v) => (isCost.value ? fmtMoney(v) : fmtH(v));
       const cellFmt = (v) => (isCost.value ? nf0(v) : nfmt(v));
@@ -602,7 +605,7 @@
         return list;
       });
 
-      return { admin, period, metric, rangeOptions, metricOptions, byDay, periodLabel, member, memberOptions, loading, ratesMissing, isTeam, rows, total, totalSec, totalCost,
+      return { admin, canCost, period, metric, rangeOptions, metricOptions, byDay, periodLabel, member, memberOptions, loading, ratesMissing, isTeam, rows, total, totalSec, totalCost,
                scopeLabel, projects, topProject, monthList, maxMonth, dense, cBuckets, cSeries, cTitle, groupBy, groupOptions, showGroup, avgTitle, avg, memberRows, topIssues, chartTitle, issuesTitle, tableTitle, tableColumns, tableRows,
                fmtH, fmtV, fmtMoney, fmtRate, cellFmt };
     },
@@ -1176,7 +1179,7 @@
             <a-dropdown placement="topLeft" :trigger="['click']">
               <div class="profile" :title="user.name">
                 <div class="avatar">{{ initials(user.name) }}</div>
-                <div class="who"><b>{{ user.name }}</b><span>{{ user.role === 'admin' ? t('Administrátor') : t('Člen týmu') }}</span></div>
+                <div class="who"><b>{{ user.name }}</b><span>{{ user.role === 'admin' ? t('Administrátor') : user.role === 'user_costs' ? t('Člen týmu s náklady') : t('Člen týmu') }}</span></div>
                 <span class="ms chev">unfold_more</span>
               </div>
               <template #overlay>

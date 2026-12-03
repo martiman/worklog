@@ -17,6 +17,16 @@
     'Přehled': 'Overview', 'Záznamy': 'Entries', 'Nový záznam': 'New entry', 'Rozbalit menu': 'Expand menu', 'Sbalit menu': 'Collapse menu',
     'Administrátor': 'Administrator', 'Člen týmu s náklady': 'Team member with costs', 'Člen týmu': 'Team member', 'Změnit heslo': 'Change password', 'Odhlásit se': 'Sign out',
     'Tmavý režim': 'Dark mode', 'Světlý režim': 'Light mode',
+    // users page
+    'Uživatelé': 'Users', 'Nový uživatel': 'New user', 'Upravit uživatele': 'Edit user', 'Přihlašovací jméno': 'Login', 'Jméno': 'Name', 'Role': 'Role',
+    'Aktivní': 'Active', 'Neaktivní': 'Inactive', 'Heslo (min. 8 znaků)': 'Password (min. 8 characters)',
+    'Nové heslo (nechte prázdné, pokud se nemění)': 'New password (leave empty to keep it)',
+    'Člen týmu: jen vlastní záznamy a hodiny. Člen týmu s náklady: navíc náklady vlastních hodin. Administrátor: všichni a všechny ceny.': 'Team member: own entries and hours only. Team member with costs: also the cost of their own hours. Administrator: everyone and all prices.',
+    'Uživatel uložen': 'User saved', 'Uživatel vytvořen': 'User created', 'Uživatel smazán': 'User deleted', 'Smazat uživatele?': 'Delete user?',
+    'Změny role a deaktivace odhlásí uživatele po vypršení přístupového tokenu (do hodiny).': 'A role change or deactivation signs the user out once the access token expires (within an hour).',
+    'Vyplňte přihlašovací jméno a heslo (min. 8 znaků).': 'Enter a login and a password (min. 8 characters).', 'Heslo musí mít alespoň 8 znaků.': 'The password must have at least 8 characters.',
+    'Uživatel má záznamy, nelze ho smazat. Deaktivujte ho.': 'The user has entries and cannot be deleted. Deactivate them instead.',
+    'Vy': 'You',
     // login
     'Přihlášení': 'Sign in', 'Pokračujte do aplikace Worklog': 'Continue to the Worklog app', 'Přihlašovací jméno': 'Login name', 'Heslo': 'Password',
     'Přihlásit se': 'Sign in', 'Nesprávné jméno nebo heslo.': 'Wrong name or password.',
@@ -227,7 +237,7 @@
   const errText = (e) => (e && e.hint ? `${e.message} ${e.hint}` : (e && e.message) || t('Chyba'));
 
   // ── shared state (lookups, ui) ─────────────────────────────────────────────
-  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, rate: { open: false, record: null }, pwOpen: false, version: 0 });
+  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, rate: { open: false, record: null }, user: { open: false, record: null }, pwOpen: false, version: 0 });
   const lookups = reactive({ issues: [], projects: [], users: [], rates: [], trackerId: null, loaded: false });
   async function loadLookups() {
     const [issues, projects, trackers] = await Promise.all([
@@ -241,6 +251,7 @@
     lookups.loaded = true;
   }
   const openModal = (record = null) => { ui.modal.record = record; ui.modal.open = true; };
+  const openUser = (record = null) => { ui.user.record = record; ui.user.open = true; };
   const openRate = (record = null) => { ui.rate.record = record; ui.rate.open = true; };
   async function loadWorklogs(from, to) { return getMask('reports.worklogs', { from, to }); }
 
@@ -1111,6 +1122,121 @@
     },
   };
 
+
+  // ── Users (admin): list, create, change role / name / active, reset password, delete ─────────────────
+  const ROLES = () => [
+    { value: 'user', label: t('Člen týmu') },
+    { value: 'user_costs', label: t('Člen týmu s náklady') },
+    { value: 'admin', label: t('Administrátor') },
+  ];
+  const roleLabel = (r) => (ROLES().find((x) => x.value === r) || { label: r }).label;
+  const UsersPage = {
+    template: `
+      <div>
+        <div class="page-head">
+          <h1>{{ t('Uživatelé') }}</h1>
+          <span class="grow"></span>
+          <a-button type="primary" @click="openUser()"><template #icon><span class="ms" style="font-size:18px">add</span></template>&nbsp;{{ t('Nový uživatel') }}</a-button>
+        </div>
+        <p class="muted" style="margin:0 0 12px">{{ t('Člen týmu: jen vlastní záznamy a hodiny. Člen týmu s náklady: navíc náklady vlastních hodin. Administrátor: všichni a všechny ceny.') }} {{ t('Změny role a deaktivace odhlásí uživatele po vypršení přístupového tokenu (do hodiny).') }}</p>
+        <div class="card">
+          <a-table :columns="columns" :data-source="rows" :pagination="false" size="middle" row-key="id" :loading="loading">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'display_name'">{{ record.display_name }}<a-tag v-if="record.id === me" style="margin-left:8px">{{ t('Vy') }}</a-tag></template>
+              <template v-else-if="column.key === 'role'"><a-tag :color="record.role === 'admin' ? 'blue' : record.role === 'user_costs' ? 'gold' : ''">{{ roleLabel(record.role) }}</a-tag></template>
+              <template v-else-if="column.key === 'is_active'"><a-tag :color="record.is_active ? 'green' : ''">{{ record.is_active ? t('Aktivní') : t('Neaktivní') }}</a-tag></template>
+              <template v-else-if="column.key === 'actions'">
+                <a-tooltip :title="t('Upravit')"><button class="icon-btn" style="width:34px;height:34px" @click="openUser(record)"><span class="ms" style="font-size:20px">edit</span></button></a-tooltip>
+                <a-tooltip :title="t('Smazat')"><button class="icon-btn" style="width:34px;height:34px" :disabled="record.id === me" @click="remove(record)"><span class="ms" style="font-size:20px">delete</span></button></a-tooltip>
+              </template>
+            </template>
+          </a-table>
+        </div>
+      </div>`,
+    setup() {
+      const rows = ref([]), loading = ref(false);
+      const me = computed(() => (auth.user ? auth.user.id : null));
+      const load = async () => {
+        loading.value = true;
+        try { rows.value = (await getMask('lookup.users')).map((u) => ({ ...u, is_active: !!Number(u.is_active) })); }
+        catch (e) { message.error(errText(e)); } finally { loading.value = false; }
+      };
+      watch(() => ui.version, load);
+      onMounted(load);
+      const columns = computed(() => [
+        { title: t('Jméno'), key: 'display_name' },
+        { title: t('Přihlašovací jméno'), dataIndex: 'login', key: 'login' },
+        { title: t('Role'), key: 'role' },
+        { title: '', key: 'is_active', width: 120 },
+        { title: '', key: 'actions', width: 100 },
+      ]);
+      const remove = (u) => Modal.confirm({
+        title: t('Smazat uživatele?'), content: `${u.display_name} · ${u.login}`,
+        okText: t('Smazat'), okType: 'danger', cancelText: t('Zrušit'), centered: true,
+        async onOk() {
+          try { await post({ op: 'command', payload: { name: 'users.delete', params: { id: u.id } } }); message.success(t('Uživatel smazán')); ui.version++; }
+          catch (e) { message.error(e.code === 'HAS_WORKLOGS' ? t('Uživatel má záznamy, nelze ho smazat. Deaktivujte ho.') : errText(e)); }
+        },
+      });
+      return { rows, loading, me, columns, roleLabel, openUser, remove, ui, t };
+    },
+  };
+
+  const UserModal = {
+    template: `
+      <a-modal :open="ui.user.open" :title="editing ? t('Upravit uživatele') : t('Nový uživatel')" :confirm-loading="saving" :ok-text="t('Uložit')" :cancel-text="t('Zrušit')"
+               width="460px" centered destroy-on-close :mask-closable="false" @ok="save" @cancel="close">
+        <a-form layout="vertical" @submit.prevent="save">
+          <a-form-item :label="t('Přihlašovací jméno')"><a-input v-model:value="form.login" :disabled="editing" autocomplete="off" /></a-form-item>
+          <a-form-item :label="t('Jméno')"><a-input v-model:value="form.display_name" /></a-form-item>
+          <a-form-item :label="t('Role')">
+            <a-select v-model:value="form.role" :options="roleOptions" :disabled="isSelf" />
+          </a-form-item>
+          <a-form-item v-if="editing"><a-checkbox v-model:checked="form.is_active" :disabled="isSelf">{{ t('Aktivní') }}</a-checkbox></a-form-item>
+          <a-form-item :label="editing ? t('Nové heslo (nechte prázdné, pokud se nemění)') : t('Heslo (min. 8 znaků)')"
+                       :validate-status="tooShort ? 'error' : ''" :help="tooShort ? t('Heslo musí mít alespoň 8 znaků.') : ''">
+            <a-input-password v-model:value="form.password" autocomplete="new-password" />
+          </a-form-item>
+          <a-alert v-if="error" type="error" :message="error" show-icon />
+          <input type="submit" hidden />
+        </a-form>
+      </a-modal>`,
+    setup() {
+      const form = reactive({ login: '', display_name: '', role: 'user', is_active: true, password: '' });
+      const saving = ref(false), error = ref('');
+      const editing = computed(() => !!(ui.user.record && ui.user.record.id));
+      const isSelf = computed(() => editing.value && auth.user && ui.user.record.id === auth.user.id);
+      const roleOptions = computed(() => ROLES());
+      const tooShort = computed(() => form.password !== '' && form.password.length < 8);
+      watch(() => ui.user.open, (open) => {
+        if (!open) return;
+        error.value = '';
+        const r = ui.user.record;
+        Object.assign(form, r ? { login: r.login, display_name: r.display_name, role: r.role, is_active: !!r.is_active, password: '' }
+                              : { login: '', display_name: '', role: 'user', is_active: true, password: '' });
+      });
+      const close = () => { ui.user.open = false; };
+      const save = async () => {
+        error.value = '';
+        if (!editing.value && (!form.login.trim() || form.password.length < 8)) return (error.value = t('Vyplňte přihlašovací jméno a heslo (min. 8 znaků).'));
+        if (form.password !== '' && form.password.length < 8) return (error.value = t('Heslo musí mít alespoň 8 znaků.'));
+        saving.value = true;
+        try {
+          if (editing.value) {
+            await post({ op: 'command', payload: { name: 'users.update', params: { id: ui.user.record.id, display_name: form.display_name, role: form.role, is_active: form.is_active } } });
+            if (form.password) await post({ op: 'auth.admin.change-password', payload: { email: form.login, new_password: form.password } });
+            message.success(t('Uživatel uložen'));
+          } else {
+            await post({ op: 'command', payload: { name: 'users.create', params: { login: form.login.trim(), display_name: form.display_name, role: form.role, password: form.password } } });
+            message.success(t('Uživatel vytvořen'));
+          }
+          ui.version++; close();
+        } catch (e) { error.value = errText(e); } finally { saving.value = false; }
+      };
+      return { ui, t, form, saving, error, editing, isSelf, roleOptions, tooShort, save, close };
+    },
+  };
+
   // ── Documentation pages (MCP, API) ─────────────────────────────────────────
   const apiUrl = () => new URL(API, location.href).href;
   const DocPage = {
@@ -1157,9 +1283,9 @@
   };
 
   // ── Shell + root ───────────────────────────────────────────────────────────
-  const PAGES = ['dashboard', 'worklogs', 'rates', 'mcp', 'api'];
+  const PAGES = ['dashboard', 'worklogs', 'rates', 'users', 'mcp', 'api'];
   const Shell = {
-    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, RatesPage, WorklogModal, RateModal, PasswordModal, DocPage },
+    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, RatesPage, UsersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
     template: `
       <div class="shell">
         <div class="body">
@@ -1172,6 +1298,7 @@
             <div class="nav-item" :class="{ active: page === 'dashboard' }" @click="go('dashboard')"><span class="ms">dashboard</span><span class="label">{{ t('Přehled') }}</span></div>
             <div class="nav-item" :class="{ active: page === 'worklogs' }" @click="go('worklogs')"><span class="ms">table_rows</span><span class="label">{{ t('Záznamy') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'rates' }" @click="go('rates')"><span class="ms">payments</span><span class="label">{{ t('Sazby') }}</span></div>
+            <div v-if="admin" class="nav-item" :class="{ active: page === 'users' }" @click="go('users')"><span class="ms">group</span><span class="label">{{ t('Uživatelé') }}</span></div>
             <div class="nav-sep"></div>
             <div class="nav-item" :class="{ active: page === 'mcp' }" @click="go('mcp')"><span class="ms">hub</span><span class="label">MCP</span></div>
             <div class="nav-item" :class="{ active: page === 'api' }" @click="go('api')"><span class="ms">api</span><span class="label">API</span></div>
@@ -1197,11 +1324,13 @@
             <DashboardPage v-if="page === 'dashboard'" />
             <WorklogsPage v-else-if="page === 'worklogs'" />
             <RatesPage v-else-if="page === 'rates'" />
+            <UsersPage v-else-if="page === 'users'" />
             <DocPage v-else :kind="page" :key="page" />
           </div>
         </div>
         <WorklogModal />
         <RateModal />
+        <UserModal />
         <PasswordModal />
       </div>`,
     props: { page: String },
@@ -1227,10 +1356,10 @@
       loadUser();
       watch(() => auth.user, (u) => {
         if (!u) { if (route.value !== 'login') location.hash = '#/login'; }
-        else if (!PAGES.includes(route.value) || (route.value === 'rates' && u.role !== 'admin')) location.hash = '#/dashboard';
+        else if (!PAGES.includes(route.value) || ((route.value === 'rates' || route.value === 'users') && u.role !== 'admin')) location.hash = '#/dashboard';
       }, { immediate: true });
       // admin-only page: send everyone else back to the overview, also when the URL is typed by hand
-      watch(route, (r) => { if (auth.user && r === 'rates' && auth.user.role !== 'admin') location.hash = '#/dashboard'; });
+      watch(route, (r) => { if (auth.user && (r === 'rates' || r === 'users') && auth.user.role !== 'admin') location.hash = '#/dashboard'; });
       const locale = computed(() => (lang.value === 'cs' ? csLocale : undefined));
       const antTheme = computed(() => {
         const dark = theme.value === 'dark';

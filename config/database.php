@@ -134,10 +134,10 @@ return [
         ],
         // Lookups for the UI forms. Users are not exposed otherwise; admin only (to pick who a worklog belongs to).
         'lookup.users' => [
-            'sql' => 'SELECT id, display_name, is_active FROM users ORDER BY is_active DESC, display_name',
+            'sql' => 'SELECT id, email AS login, display_name, role, is_active FROM users ORDER BY is_active DESC, display_name',
             'params' => [],
             'roles' => ['admin'],
-            'description' => 'All users (id, display name, is_active); inactive ones (former colleagues) only matter for rates and reports.',
+            'description' => 'All users (id, login, display name, role, is_active); inactive ones (former colleagues) only matter for rates and reports. Feeds the Users page.',
         ],
         'lookup.issues' => [
             'sql' => 'SELECT i.id, i.external_key AS issue, i.project_id FROM issues i ORDER BY i.id DESC',
@@ -146,6 +146,106 @@ return [
             'description' => 'All known issues (id, key, project) for the issue picker.',
         ],
     ],
+
+    // User management (admin only). The users table is a Shape secret table, so it has no generic CRUD:
+    // these commands are the only way to change it, and they guard against locking everyone out.
+    // Setting a password is the built-in op auth.admin.change-password.
+    'command_roles' => [
+        'users.create' => ['admin'],
+        'users.update' => ['admin'],
+        'users.delete' => ['admin'],
+    ],
+    'commands' => (static function (): array {
+        $roles = ['user', 'user_costs', 'admin'];
+        // Database::run() returns {columns, rows: [[...]]}; callers here want associative rows.
+        $rows = static function (\ShapeRuntime\Core\CommandContext $ctx, string $sql, array $params): array {
+            $r = $ctx->database()->run($sql, $params);
+            return array_map(static fn (array $row): array => array_combine($r['columns'], $row), $r['rows']);
+        };
+        $fail = static fn (string $code, string $msg, int $status = 400): \ShapeRuntime\Core\ApiException => new \ShapeRuntime\Core\ApiException($code, $msg, $status);
+        $find = static function (\ShapeRuntime\Core\CommandContext $ctx, int $id) use ($fail, $rows): array {
+            $row = $rows($ctx, 'SELECT id, email, display_name, role, is_active FROM users WHERE id = :id', ['id' => $id])[0] ?? null;
+            if ($row === null) {
+                throw $fail('NOT_FOUND', 'User does not exist.', 404);
+            }
+            return $row;
+        };
+        $otherActiveAdmins = static fn (\ShapeRuntime\Core\CommandContext $ctx, int $id): int => (int)($rows($ctx, 
+            "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1 AND id <> :id", ['id' => $id])[0]['n'] ?? 0);
+        $self = static fn (\ShapeRuntime\Core\CommandContext $ctx): int => (int)($ctx->getAuthContext()['sub'] ?? 0);
+
+        return [
+            'users.create' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($roles, $fail, $rows): array {
+                $login = trim((string)($p['login'] ?? ''));
+                $name = trim((string)($p['display_name'] ?? ''));
+                $role = (string)($p['role'] ?? 'user');
+                $password = (string)($p['password'] ?? '');
+                if ($login === '' || strlen($login) > 100) {
+                    throw $fail('VALIDATION_ERROR', 'Login is required (max 100 characters).');
+                }
+                if ($name === '') {
+                    $name = $login;
+                }
+                if (!in_array($role, $roles, true)) {
+                    throw $fail('VALIDATION_ERROR', 'Role is not allowed.');
+                }
+                if (strlen($password) < 8) {
+                    throw $fail('VALIDATION_ERROR', 'Password must have at least 8 characters.');
+                }
+                $db = $ctx->database();
+                if (($rows($ctx, 'SELECT id FROM users WHERE email = :e', ['e' => $login])[0] ?? null) !== null) {
+                    throw $fail('CONFLICT', 'A user with this login already exists.', 409);
+                }
+                $db->exec('INSERT INTO users (email, password_hash, display_name, role, is_active) VALUES (:e, :h, :n, :r, 1)',
+                    ['e' => $login, 'h' => password_hash($password, PASSWORD_BCRYPT), 'n' => $name, 'r' => $role]);
+                $id = (int)($rows($ctx, 'SELECT id FROM users WHERE email = :e', ['e' => $login])[0]['id'] ?? 0);
+                return ['id' => $id, 'login' => $login, 'display_name' => $name, 'role' => $role, 'is_active' => true];
+            },
+            'users.update' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($roles, $fail, $find, $otherActiveAdmins, $self): array {
+                $id = (int)($p['id'] ?? 0);
+                $u = $find($ctx, $id);
+                $name = array_key_exists('display_name', $p) ? trim((string)$p['display_name']) : (string)$u['display_name'];
+                $role = array_key_exists('role', $p) ? (string)$p['role'] : (string)$u['role'];
+                $active = array_key_exists('is_active', $p) ? (int)(bool)$p['is_active'] : (int)$u['is_active'];
+                if ($name === '') {
+                    throw $fail('VALIDATION_ERROR', 'Name is required.');
+                }
+                if (!in_array($role, $roles, true)) {
+                    throw $fail('VALIDATION_ERROR', 'Role is not allowed.');
+                }
+                $roleChanged = $role !== $u['role'] || $active !== (int)$u['is_active'];
+                if ($roleChanged && $id === $self($ctx)) {
+                    throw $fail('FORBIDDEN', 'You cannot change your own role or deactivate yourself.', 403);
+                }
+                if ($roleChanged && $u['role'] === 'admin' && (int)$u['is_active'] === 1 && ($role !== 'admin' || $active === 0) && $otherActiveAdmins($ctx, $id) === 0) {
+                    throw $fail('FORBIDDEN', 'At least one active admin must remain.', 403);
+                }
+                $db = $ctx->database();
+                $db->exec('UPDATE users SET display_name = :n, role = :r, is_active = :a WHERE id = :id', ['n' => $name, 'r' => $role, 'a' => $active, 'id' => $id]);
+                if ($roleChanged) {
+                    // end their sessions: refresh tokens are revoked, the access token expires within its TTL
+                    $db->exec('UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = :id AND revoked_at IS NULL', ['id' => $id]);
+                }
+                return ['id' => $id, 'display_name' => $name, 'role' => $role, 'is_active' => (bool)$active];
+            },
+            'users.delete' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($fail, $find, $otherActiveAdmins, $self, $rows): array {
+                $id = (int)($p['id'] ?? 0);
+                $u = $find($ctx, $id);
+                if ($id === $self($ctx)) {
+                    throw $fail('FORBIDDEN', 'You cannot delete yourself.', 403);
+                }
+                if ($u['role'] === 'admin' && (int)$u['is_active'] === 1 && $otherActiveAdmins($ctx, $id) === 0) {
+                    throw $fail('FORBIDDEN', 'At least one active admin must remain.', 403);
+                }
+                $db = $ctx->database();
+                if ((int)($rows($ctx, 'SELECT COUNT(*) AS n FROM worklogs WHERE user_id = :id', ['id' => $id])[0]['n'] ?? 0) > 0) {
+                    throw $fail('HAS_WORKLOGS', 'The user has worklogs and cannot be deleted. Deactivate them instead.', 409);
+                }
+                $db->exec('DELETE FROM users WHERE id = :id', ['id' => $id]); // rates and tokens go with it (ON DELETE CASCADE)
+                return ['id' => $id, 'deleted' => true];
+            },
+        ];
+    })(),
 
     'exclude_tables' => ['users', 'refresh_tokens'],
 ];

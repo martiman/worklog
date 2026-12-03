@@ -109,6 +109,7 @@ Each Jira worklog id is stored in `worklogs.external_id`, so re-runs never dupli
 - `user` sees hours only: no costs and no rates, in the UI or through any API.
 - `admin`: sees and writes everyone's worklogs (must specify `user_id`), reports count across all of them; also manages `projects` and `issue_trackers`.
 - Passwords: a user changes their own through `auth.change-password`; an admin resets someone else's through `auth.admin.change-password` (`{"email":"<login>","new_password":"..."}`). Login names do not have to be e-mail addresses (`login_format: any`).
+- **Users page (admin):** list, create, edit name / role / active, set a new password, delete. Backed by the commands `users.create`, `users.update`, `users.delete` (admin-only via `command_roles`; the `users` table is a Shape secret table with no generic CRUD) and the built-in `auth.admin.change-password`. You cannot change your own role, deactivate or delete yourself, the last active admin cannot be removed, and a user with worklogs cannot be deleted (deactivate instead). A role change or deactivation revokes the user's refresh tokens, so they are signed out when the access token expires (within an hour). `bin/create-user.php` still works for the first admin.
 - After a change of rights users must sign in again (old tokens do not carry the scope).
 
 ## Deployment to hosting
@@ -136,6 +137,6 @@ bin/deploy.sh             # upload; never deletes anything on the server
 ## Not in the MVP (on purpose)
 
 - Pushing worklogs to Jira (the schema has `external_id` and `synced_at` for when it is needed).
-- User management through the API (users are created with a script) and multi-tenancy.
+- Multi-tenancy.
 
 The MCP server is built in: it is served at `/api.php?mcp` (streamable HTTP, same login and roles as the API), see the MCP page in the web UI.

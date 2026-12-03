@@ -3,7 +3,7 @@
 
   bin/jira-sync.py                    dry run: show what would be added
   bin/jira-sync.py --apply            write it
-  bin/jira-sync.py --since 2026-11-01 start from a date (default: day before the newest Worklog entry)
+  bin/jira-sync.py --since 2026-11-01 start from a date (default: 45 days ago, because time is logged back-dated)
 
 Environment (nothing is stored in the repo):
   JIRA_EMAIL, JIRA_API_TOKEN          Jira Cloud login (read access)
@@ -177,15 +177,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true", help="write to Worklog (default: dry run)")
     ap.add_argument("--check", action="store_true", help="compare hours per user and day (Jira vs Worklog), write nothing")
-    ap.add_argument("--since", help="YYYY-MM-DD (default: day before the newest Worklog entry)")
+    ap.add_argument("--since", help="YYYY-MM-DD (default: 45 days ago, because time is logged back-dated)")
     a = ap.parse_args()
 
     wl = Worklog()
     if a.since:
         since = date.fromisoformat(a.since)
     else:
-        newest = wl.get("worklogs?$orderby=started_at desc&$top=1")
-        since = (datetime.fromisoformat(newest[0]["started_at"]).date() - timedelta(days=1)) if newest else date.today() - timedelta(days=30)
+        # Developers log back-dated time in Jira, so look back a fixed window instead of from the newest entry.
+        since = date.today() - timedelta(days=45)
     print(f"Since {since}")
 
     jira = jira_fetch(since)
@@ -195,6 +195,11 @@ def main() -> None:
         return
     existing = wl.get(f"worklogs?$filter=started_at ge '{since} 00:00:00'")
     known = {w["external_id"] for w in existing if w.get("external_id")}
+    by_ext = {w["external_id"]: w for w in existing if w.get("external_id")}
+    jira_ids = {w["id"] for w in jira}
+    changed = [(w, by_ext[w["id"]]) for w in jira if w["id"] in by_ext
+               and (by_ext[w["id"]]["seconds"] != w["seconds"] or by_ext[w["id"]]["started_at"][:16] != w["started"][:16])]
+    gone = [r for r in existing if r.get("external_id") and r["external_id"] not in jira_ids]
     unsynced: dict[tuple, dict] = {}
     for w in existing:
         if not w.get("external_id"):
@@ -227,6 +232,11 @@ def main() -> None:
     if mp:
         print(f"New projects to create: {', '.join(mp)}")
     print(f"To add: {len(todo)}, to adopt (hand-typed duplicates): {len(adopted)}, new issues: {len(new_issues)}")
+    print(f"Changed in Jira since import (hours/time): {len(changed)}")
+    for w, r in changed[:10]:
+        print(f"  ~ {w['key']:<9} {w['author']}: {r['seconds'] / 3600:.2f} h {r['started_at'][:16]} -> {w['seconds'] / 3600:.2f} h {w['started'][:16]}")
+    if gone:
+        print(f"In Worklog with a Jira id but not found in Jira for these projects (deleted there, or other project): {len(gone)} (not touched)")
     for who, n in skipped_authors.items():
         print(f"  skipped {n} from '{who}': no matching Worklog user")
     for w, uid, _ in todo[:15]:
@@ -247,7 +257,9 @@ def main() -> None:
     if new_issues:
         wl.mutate([{"table": "issues", "action": "insert", "data": d} for d in new_issues.values()])
         issues = {i["external_key"]: i["id"] for i in wl.get(f"issues?$filter=tracker_id eq {tracker['id']}")}
-    muts = [{"table": "worklogs", "action": "update", "filter": {"id": m["id"]}, "data": {"external_id": w["id"], "synced_at": now}}
+    muts = [{"table": "worklogs", "action": "update", "filter": {"id": r["id"]}, "data": {"seconds": w["seconds"], "started_at": w["started"], "synced_at": now}}
+            for w, r in changed]
+    muts += [{"table": "worklogs", "action": "update", "filter": {"id": m["id"]}, "data": {"external_id": w["id"], "synced_at": now}}
             for w, _, m in adopted]
     muts += [{"table": "worklogs", "action": "insert",
               "data": {"user_id": uid, "issue_id": issues[w["key"]], "started_at": w["started"], "seconds": w["seconds"],
@@ -258,7 +270,7 @@ def main() -> None:
     missing = [w["id"] for w, _, _ in todo + adopted if w["id"] not in stored]
     if missing:
         sys.exit(f"Write NOT confirmed: {len(missing)} of {len(todo) + len(adopted)} Jira worklogs are not in Worklog (e.g. {missing[:5]}).")
-    print(f"Verified in Worklog. Done: {len(todo)} added, {len(adopted)} adopted, {len(new_issues)} issues created.")
+    print(f"Verified in Worklog. Done: {len(todo)} added, {len(changed)} updated, {len(adopted)} adopted, {len(new_issues)} issues created.")
 
 
 if __name__ == "__main__":

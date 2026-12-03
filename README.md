@@ -100,7 +100,7 @@ bin/jira-sync.py --apply        # write
 bin/jira-sync.py --since 2026-11-01
 ```
 
-Each Jira worklog id is stored in `worklogs.external_id`, so re-runs never duplicate. A hand-typed entry with the same user, issue, day and duration is adopted rather than duplicated. Jira authors are matched to Worklog users by display name; unmatched authors are listed and skipped. Missing issues are created. By default it starts the day before the newest Worklog entry.
+Each Jira worklog id is stored in `worklogs.external_id`, so re-runs never duplicate. A hand-typed entry with the same user, issue, day and duration is adopted rather than duplicated. Jira authors are matched to Worklog users by display name; unmatched authors are listed and skipped. Missing issues are created. By default it looks back 45 days (developers log back-dated time), updates hours changed in Jira after import, and reports Worklog entries that no longer exist in Jira (they are not deleted).
 
 ## Roles and data visibility
 

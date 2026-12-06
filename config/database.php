@@ -126,6 +126,17 @@ return [
             'description' => 'Admin (all) and user_costs (own only): cost of each worklog in [from, to) = seconds x the hourly rate valid on its date (default rate when the user has none).',
         ],
     ]) + [
+        // Aggregate time per issue for other apps (e.g. the issue tracker shows "spent" on its board). Not row-scoped on purpose:
+        // every logged-in user sees the TEAM total per issue (seconds and entries only, never costs or who logged what).
+        'reports.spentByIssue' => [
+            'sql' => 'SELECT i.external_key, SUM(w.seconds) AS seconds, COUNT(*) AS entries, MAX(w.started_at) AS last_started_at
+                      FROM worklogs w JOIN issues i ON i.id = w.issue_id JOIN issue_trackers t ON t.id = i.tracker_id
+                      WHERE t.name = :tracker AND i.external_key IN (:keys)
+                      GROUP BY i.external_key ORDER BY i.external_key',
+            'params' => ['tracker' => ['type' => 'string', 'required' => true], 'keys' => ['type' => 'array_string', 'required' => true]],
+            'roles' => ['admin', 'user', 'user_costs'],
+            'description' => 'Total logged seconds per issue key for the given tracker (name) and a list of keys, all time, whole team. Keys without worklogs are not returned.',
+        ],
         'lookup.defaultRate' => [
             'sql' => 'SELECT ' . $defaultHourlyRate . ' AS hourly_rate',
             'params' => [],
@@ -151,6 +162,7 @@ return [
     // these commands are the only way to change it, and they guard against locking everyone out.
     // Setting a password is the built-in op auth.admin.change-password.
     'command_roles' => [
+        'worklogs.log' => ['admin', 'user', 'user_costs'],
         'users.create' => ['admin'],
         'users.update' => ['admin'],
         'users.delete' => ['admin'],
@@ -175,6 +187,75 @@ return [
         $self = static fn (\ShapeRuntime\Core\CommandContext $ctx): int => (int)($ctx->getAuthContext()['sub'] ?? 0);
 
         return [
+            // Log time from another app by issue key: finds or creates the issue (project by key prefix), then inserts the worklog.
+            // Idempotent when external_id is given (same tracker + key + external_id returns the existing entry). Only admin may log for someone else.
+            'worklogs.log' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($fail, $rows): array {
+                $auth = $ctx->getAuthContext();
+                $me = (int)($auth['sub'] ?? 0);
+                $isAdmin = ($auth['role'] ?? '') === 'admin';
+                $key = strtoupper(trim((string)($p['key'] ?? '')));
+                if (!preg_match('/^[A-Z][A-Z0-9]*-\d+$/', $key)) {
+                    throw $fail('VALIDATION_ERROR', 'Issue key must look like APS-2232.');
+                }
+                $seconds = $p['seconds'] ?? null;
+                if (!is_numeric($seconds) || (int)$seconds != $seconds || (int)$seconds <= 0 || (int)$seconds > 86400) {
+                    throw $fail('VALIDATION_ERROR', 'seconds must be a whole number between 1 and 86400.');
+                }
+                $seconds = (int)$seconds;
+                try {
+                    $startedAt = ($p['started_at'] ?? '') === '' ? new \DateTimeImmutable('now') : new \DateTimeImmutable((string)$p['started_at']);
+                } catch (\Exception) {
+                    throw $fail('VALIDATION_ERROR', 'started_at must be a date and time, e.g. 2026-12-01 09:30:00.');
+                }
+                $started = $startedAt->format('Y-m-d H:i:s');
+                $description = isset($p['description']) ? mb_substr(trim((string)$p['description']), 0, 1000) : '';
+                $externalId = isset($p['external_id']) && $p['external_id'] !== '' ? (string)$p['external_id'] : null;
+                if ($externalId !== null && strlen($externalId) > 50) {
+                    throw $fail('VALIDATION_ERROR', 'external_id is at most 50 characters.');
+                }
+                $userId = $me;
+                if (isset($p['user_id']) && (int)$p['user_id'] !== $me) {
+                    if (!$isAdmin) {
+                        throw $fail('FORBIDDEN', 'Only an admin can log time for another user.', 403);
+                    }
+                    $userId = (int)$p['user_id'];
+                    if (($rows($ctx, 'SELECT id FROM users WHERE id = :id AND is_active = 1', ['id' => $userId])[0] ?? null) === null) {
+                        throw $fail('NOT_FOUND', 'User does not exist or is inactive.', 404);
+                    }
+                }
+                $trackerName = trim((string)($p['tracker'] ?? ''));
+                $tracker = $trackerName === ''
+                    ? ($rows($ctx, 'SELECT id, name FROM issue_trackers ORDER BY id LIMIT 1', [])[0] ?? null)
+                    : ($rows($ctx, 'SELECT id, name FROM issue_trackers WHERE name = :n', ['n' => $trackerName])[0] ?? null);
+                if ($tracker === null) {
+                    throw $fail('NOT_FOUND', 'Issue tracker is not registered (an admin adds it in issue_trackers).', 404);
+                }
+                $db = $ctx->database();
+                $issue = $rows($ctx, 'SELECT id FROM issues WHERE tracker_id = :t AND external_key = :k', ['t' => $tracker['id'], 'k' => $key])[0] ?? null;
+                if ($issue === null) {
+                    $prefix = substr($key, 0, (int)strrpos($key, '-'));
+                    $project = $rows($ctx, 'SELECT id FROM projects WHERE UPPER(code) = :c', ['c' => $prefix])[0] ?? null;
+                    $db->exec('INSERT INTO issues (tracker_id, project_id, external_key) VALUES (:t, :p, :k)',
+                        ['t' => $tracker['id'], 'p' => $project['id'] ?? null, 'k' => $key]);
+                    $issue = $rows($ctx, 'SELECT id FROM issues WHERE tracker_id = :t AND external_key = :k', ['t' => $tracker['id'], 'k' => $key])[0];
+                }
+                $issueId = (int)$issue['id'];
+                if ($externalId !== null) {
+                    $dup = $rows($ctx, 'SELECT id, user_id FROM worklogs WHERE issue_id = :i AND external_id = :e', ['i' => $issueId, 'e' => $externalId])[0] ?? null;
+                    if ($dup !== null) {
+                        if (!$isAdmin && (int)$dup['user_id'] !== $me) {
+                            throw $fail('CONFLICT', 'This external_id is already used by another user.', 409);
+                        }
+                        return ['id' => (int)$dup['id'], 'issue_id' => $issueId, 'tracker' => $tracker['name'], 'key' => $key, 'created' => false];
+                    }
+                }
+                $db->exec('INSERT INTO worklogs (user_id, issue_id, started_at, seconds, description, external_id, created_at, created_by)
+                           VALUES (:u, :i, :s, :sec, :d, :e, :now, :cb)',
+                    ['u' => $userId, 'i' => $issueId, 's' => $started, 'sec' => $seconds, 'd' => $description === '' ? null : $description,
+                     'e' => $externalId, 'now' => date('Y-m-d H:i:s'), 'cb' => $me ?: null]);
+                $id = (int)($rows($ctx, 'SELECT MAX(id) AS id FROM worklogs WHERE issue_id = :i AND user_id = :u', ['i' => $issueId, 'u' => $userId])[0]['id'] ?? 0);
+                return ['id' => $id, 'issue_id' => $issueId, 'tracker' => $tracker['name'], 'key' => $key, 'created' => true];
+            },
             'users.create' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($roles, $fail, $rows): array {
                 $login = trim((string)($p['login'] ?? ''));
                 $name = trim((string)($p['display_name'] ?? ''));

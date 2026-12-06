@@ -88,6 +88,16 @@ curl -s "$B/_/reports.byUser?from=2026-11-01&to=2026-12-01" -H "Authorization: B
 
 The UI mainly reads `reports.worklogs` (a list with user, task, project and link) and `lookup.users` / `lookup.issues` (lookups for the form). Other reports: `reports.byUser`, `byProject`, `byIssue`, `byDay`. Time is in seconds. Description of everything: `GET /api.php?manifest`.
 
+### For other apps (e.g. an issue tracker)
+- **Log time by issue key:** command `worklogs.log` (any logged-in role). The issue is looked up by tracker + key and created when unknown (project from the key prefix). Only an admin may pass `user_id` for someone else.
+  ```bash
+  curl -s $B -X POST -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+    -d '{"op":"command","payload":{"name":"worklogs.log","params":{"tracker":"aps-tracker","key":"APS-2716","seconds":5400,"started_at":"2026-12-01 09:30:00","description":"...","external_id":"te-42"}}}'
+  ```
+  `tracker` is the `issue_trackers.name` (default: the first tracker; an unknown one is an error: an admin registers it). `seconds` 1–86400, `started_at` defaults to now, `external_id` (max 50 chars) makes the call idempotent (same issue + `external_id` returns the existing entry with `"created": false`).
+- **Time spent per issue:** `GET $B/_/reports.spentByIssue?tracker=aps-tracker&keys=APS-2716,APS-2717` returns `external_key, seconds, entries, last_started_at` for the whole team, all time. It deliberately returns only totals (no costs, no names); keys without worklogs are omitted.
+- **Deep link:** `#/new?issue=APS-2716&dur=1h30m&description=text&date=2026-12-01` opens the new-entry dialog prefilled (after login if needed). All parameters are optional.
+
 ## Importing worklogs from Jira
 
 `bin/jira-sync.py` pulls worklogs from Jira (read only) into Worklog through its API, for the whole team (projects APS, SUP HelpDesk, DS Dispečer, DIG DigiTeam; override with `JIRA_PROJECTS`). It is a dry run unless you pass `--apply`.

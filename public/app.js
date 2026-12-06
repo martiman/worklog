@@ -237,7 +237,7 @@
   const errText = (e) => (e && e.hint ? `${e.message} ${e.hint}` : (e && e.message) || t('Chyba'));
 
   // ── shared state (lookups, ui) ─────────────────────────────────────────────
-  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, rate: { open: false, record: null }, user: { open: false, record: null }, pwOpen: false, version: 0 });
+  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, prefill: null, rate: { open: false, record: null }, user: { open: false, record: null }, pwOpen: false, version: 0 });
   const lookups = reactive({ issues: [], projects: [], users: [], rates: [], trackerId: null, loaded: false });
   async function loadLookups() {
     const [issues, projects, trackers] = await Promise.all([
@@ -249,6 +249,22 @@
     lookups.trackerId = jira ? jira.id : null;
     if (isAdmin()) lookups.users = await getMask('lookup.users');
     lookups.loaded = true;
+  }
+  // Deep link: #/new?issue=APS-2716&dur=1h30m&description=text&date=2026-12-01 opens the new-entry dialog prefilled.
+  // The query is parked in sessionStorage so it survives the login redirect.
+  (() => {
+    const m = location.hash.match(/^#\/new(?:\?(.*))?$/);
+    if (m) sessionStorage.setItem('wl_new', m[1] || '');
+  })();
+  function consumeDeepLink() {
+    const q = sessionStorage.getItem('wl_new');
+    if (q === null) return;
+    sessionStorage.removeItem('wl_new');
+    const a = new URLSearchParams(q);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(a.get('date') || '') ? a.get('date') : null;
+    ui.prefill = { issue: (a.get('issue') || '').trim().toUpperCase(), dur: (a.get('dur') || a.get('duration') || '').trim(),
+                   description: (a.get('description') || '').slice(0, 1000), date };
+    openModal();
   }
   const openModal = (record = null) => { ui.modal.record = record; ui.modal.open = true; };
   const openUser = (record = null) => { ui.user.record = record; ui.user.open = true; };
@@ -895,9 +911,13 @@
           Object.assign(form, { user_id: r.user_id, issue: r.issue || '', project_id: r.issue ? undefined : (r.project_id ?? undefined),
             started: dayjs(r.started_at), dur: fmtDur(r.seconds).replace(/ /g, ''), description: r.description || '' });
         } else {
-          Object.assign(form, { user_id: auth.user.id, issue: '', project_id: undefined, started: dayjs(), dur: '', description: '' });
+          const pf = ui.prefill || {};
+          Object.assign(form, { user_id: auth.user.id, issue: pf.issue || '', project_id: undefined,
+            started: pf.date && !dayjs(pf.date).isSame(dayjs(), 'day') ? dayjs(pf.date).hour(8).minute(0).second(0) : dayjs(),
+            dur: pf.dur || '', description: pf.description || '' });
         }
-      });
+        ui.prefill = null;
+      }, { immediate: true }); // immediate: the deep link may open the dialog before it is mounted
 
       const userOptions = computed(() => lookups.users.filter((u) => u.is_active).map((u) => ({ value: u.id, label: u.display_name })));
       const projectOptions = computed(() => lookups.projects.map((p) => ({ value: p.id, label: `${p.code} · ${p.name}` })));
@@ -1350,13 +1370,16 @@
         <Shell v-else :page="route" :key="auth.user.id" />
       </a-config-provider>`,
     setup() {
-      const parse = () => (location.hash.replace(/^#\//, '') || 'dashboard');
+      const parse = () => (location.hash.replace(/^#\//, '').split('?')[0] || 'dashboard');
       const route = ref(parse());
       window.addEventListener('hashchange', () => { route.value = parse(); });
       loadUser();
       watch(() => auth.user, (u) => {
         if (!u) { if (route.value !== 'login') location.hash = '#/login'; }
-        else if (!PAGES.includes(route.value) || ((route.value === 'rates' || route.value === 'users') && u.role !== 'admin')) location.hash = '#/dashboard';
+        else {
+          if (!PAGES.includes(route.value) || ((route.value === 'rates' || route.value === 'users') && u.role !== 'admin')) location.hash = '#/dashboard';
+          consumeDeepLink();
+        }
       }, { immediate: true });
       // admin-only page: send everyone else back to the overview, also when the URL is typed by hand
       watch(route, (r) => { if (auth.user && (r === 'rates' || r === 'users') && auth.user.role !== 'admin') location.hash = '#/dashboard'; });

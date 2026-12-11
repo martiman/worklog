@@ -96,6 +96,7 @@ The UI mainly reads `reports.worklogs` (a list with user, task, project and link
   ```
   `tracker` is the `issue_trackers.name` (default: the first tracker; an unknown one is an error: an admin registers it). `seconds` 1–86400, `started_at` defaults to now, `external_id` (max 50 chars) makes the call idempotent (same issue + `external_id` returns the existing entry with `"created": false`).
 - **Time spent per issue:** `GET $B/_/reports.spentByIssue?tracker=aps-tracker&keys=APS-2716,APS-2717` returns `external_key, seconds, entries, last_started_at` for the whole team, all time. It deliberately returns only totals (no costs, no names); keys without worklogs are omitted.
+- **Which tracker is used:** `issue_trackers.is_default` marks the tracker that new issues go to (the UI and `worklogs.log` without `tracker`). Issue links come from `url_template` (`{base}`, `{key}`; empty = `{base}/browse/{key}`), e.g. `{base}/#/issue/{key}` for the APS tracker. Switching is global: admin page **Trackers** or the command `trackers.activate` (`{"id": 2, "repoint": true}`); `repoint` also moves existing issues of the other trackers to it (keys are the same in both systems; worklogs of an issue that already exists there are merged into it). Existing databases: run `database/migrations/2026-12-tracker-switch.sql` once.
 - **Deep link:** `#/new?issue=APS-2716&dur=1h30m&description=text&date=2026-12-01` opens the new-entry dialog prefilled (after login if needed). All parameters are optional.
 
 ## Importing worklogs from Jira
@@ -119,6 +120,7 @@ Each Jira worklog id is stored in `worklogs.external_id`, so re-runs never dupli
 - `user` sees hours only: no costs and no rates, in the UI or through any API.
 - `admin`: sees and writes everyone's worklogs (must specify `user_id`), reports count across all of them; also manages `projects` and `issue_trackers`.
 - Passwords: a user changes their own through `auth.change-password`; an admin resets someone else's through `auth.admin.change-password` (`{"email":"<login>","new_password":"..."}`). Login names do not have to be e-mail addresses (`login_format: any`).
+- **Trackers page (admin):** list, add and edit trackers (name, type, base URL, link template) and switch the default tracker for everyone (optionally moving the existing issues).
 - **Users page (admin):** list, create, edit name / role / active, set a new password, delete. Backed by the commands `users.create`, `users.update`, `users.delete` (admin-only via `command_roles`; the `users` table is a Shape secret table with no generic CRUD) and the built-in `auth.admin.change-password`. You cannot change your own role, deactivate or delete yourself, the last active admin cannot be removed, and a user with worklogs cannot be deleted (deactivate instead). A role change or deactivation revokes the user's refresh tokens, so they are signed out when the access token expires (within an hour). `bin/create-user.php` still works for the first admin.
 - After a change of rights users must sign in again (old tokens do not carry the scope).
 

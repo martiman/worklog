@@ -18,6 +18,12 @@
     'Administrátor': 'Administrator', 'Člen týmu s náklady': 'Team member with costs', 'Člen týmu': 'Team member', 'Změnit heslo': 'Change password', 'Odhlásit se': 'Sign out',
     'Tmavý režim': 'Dark mode', 'Světlý režim': 'Light mode',
     // users page
+    'Trackery': 'Trackers', 'Nový tracker': 'New tracker', 'Upravit tracker': 'Edit tracker', 'Název': 'Name', 'Typ': 'Type', 'Základní URL': 'Base URL', 'Šablona odkazu': 'Link template',
+    'Výchozí': 'Default', 'Nastavit jako výchozí': 'Make default', 'Tracker uložen': 'Tracker saved', 'Výchozí tracker nastaven': 'Default tracker set',
+    'Nové úkoly se zakládají ve výchozím trackeru a odkazy vedou do něj. Přepnutí se týká všech uživatelů.': 'New issues are created in the default tracker and links point to it. Switching affects all users.',
+    'Šablona odkazu: {base} = základní URL, {key} = klíč úkolu. Prázdná = {base}/browse/{key}.': 'Link template: {base} = base URL, {key} = issue key. Empty = {base}/browse/{key}.',
+    'Přepnout výchozí tracker?': 'Switch the default tracker?', 'Přesunout i stávající úkoly (klíče jsou ve všech trackerech stejné; záznamy duplicit se sloučí)': 'Also move existing issues (keys are the same in all trackers; worklogs of duplicates are merged)',
+    'Přesunuto úkolů': 'Issues moved', 'sloučeno': 'merged', 'Název je povinný.': 'Name is required.',
     'Uživatelé': 'Users', 'Nový uživatel': 'New user', 'Upravit uživatele': 'Edit user', 'Přihlašovací jméno': 'Login', 'Jméno': 'Name', 'Role': 'Role',
     'Aktivní': 'Active', 'Neaktivní': 'Inactive', 'Heslo (min. 8 znaků)': 'Password (min. 8 characters)',
     'Nové heslo (nechte prázdné, pokud se nemění)': 'New password (leave empty to keep it)',
@@ -245,8 +251,8 @@
     ]);
     lookups.issues = issues;
     lookups.projects = projects;
-    const jira = trackers.find((x) => x.type === 'jira') || trackers[0];
-    lookups.trackerId = jira ? jira.id : null;
+    const def = trackers.find((x) => Number(x.is_default)) || trackers.find((x) => x.type === 'jira') || trackers[0];
+    lookups.trackerId = def ? def.id : null;
     if (isAdmin()) lookups.users = await getMask('lookup.users');
     lookups.loaded = true;
   }
@@ -1257,6 +1263,87 @@
     },
   };
 
+  // ── Trackers (admin): where issues live, link template, default tracker ────
+  const TrackersPage = {
+    template: `
+      <div>
+        <div class="page-head">
+          <h1>{{ t('Trackery') }}</h1>
+          <span class="grow"></span>
+          <a-button type="primary" @click="openEdit()"><template #icon><span class="ms" style="font-size:18px">add</span></template>&nbsp;{{ t('Nový tracker') }}</a-button>
+        </div>
+        <p class="muted" style="margin:0 0 4px">{{ t('Nové úkoly se zakládají ve výchozím trackeru a odkazy vedou do něj. Přepnutí se týká všech uživatelů.') }}</p>
+        <p class="muted" style="margin:0 0 12px">{{ t('Šablona odkazu: {base} = základní URL, {key} = klíč úkolu. Prázdná = {base}/browse/{key}.') }}</p>
+        <div class="card">
+          <a-table :columns="columns" :data-source="rows" :pagination="false" size="middle" row-key="id" :loading="loading">
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'name'">{{ record.name }}<a-tag v-if="record.is_default" color="green" style="margin-left:8px">{{ t('Výchozí') }}</a-tag></template>
+              <template v-else-if="column.key === 'actions'">
+                <a-button v-if="!record.is_default" size="small" @click="askActivate(record)">{{ t('Nastavit jako výchozí') }}</a-button>
+                <a-tooltip :title="t('Upravit')"><button class="icon-btn" style="width:34px;height:34px" @click="openEdit(record)"><span class="ms" style="font-size:20px">edit</span></button></a-tooltip>
+              </template>
+            </template>
+          </a-table>
+        </div>
+
+        <a-modal :open="edit.open" :title="edit.id ? t('Upravit tracker') : t('Nový tracker')" :confirm-loading="saving" :ok-text="t('Uložit')" :cancel-text="t('Zrušit')"
+                 width="480px" centered :mask-closable="false" @ok="save" @cancel="edit.open = false">
+          <a-form layout="vertical" @submit.prevent="save">
+            <a-form-item :label="t('Název')"><a-input v-model:value="edit.name" /></a-form-item>
+            <a-form-item :label="t('Typ')"><a-input v-model:value="edit.type" placeholder="jira / aps-tracker" /></a-form-item>
+            <a-form-item :label="t('Základní URL')"><a-input v-model:value="edit.base_url" placeholder="https://tracker.androsoft.cz" /></a-form-item>
+            <a-form-item :label="t('Šablona odkazu')"><a-input v-model:value="edit.url_template" placeholder="{base}/#/issue/{key}" /></a-form-item>
+            <input type="submit" hidden />
+          </a-form>
+        </a-modal>
+
+        <a-modal :open="act.open" :title="t('Přepnout výchozí tracker?')" :confirm-loading="saving" :ok-text="t('Nastavit jako výchozí')" :cancel-text="t('Zrušit')"
+                 width="480px" centered :mask-closable="false" @ok="activate" @cancel="act.open = false">
+          <p><b>{{ act.name }}</b></p>
+          <a-checkbox v-model:checked="act.repoint">{{ t('Přesunout i stávající úkoly (klíče jsou ve všech trackerech stejné; záznamy duplicit se sloučí)') }}</a-checkbox>
+        </a-modal>
+      </div>`,
+    setup() {
+      const rows = ref([]), loading = ref(false), saving = ref(false);
+      const edit = reactive({ open: false, id: null, name: '', type: '', base_url: '', url_template: '' });
+      const act = reactive({ open: false, id: null, name: '', repoint: true });
+      const load = async () => {
+        loading.value = true;
+        try { rows.value = (await getTable('issue_trackers?$top=50')).map((x) => ({ ...x, is_default: !!Number(x.is_default) })); }
+        catch (e) { message.error(errText(e)); } finally { loading.value = false; }
+      };
+      watch(() => ui.version, load);
+      onMounted(load);
+      const columns = computed(() => [
+        { title: t('Název'), key: 'name' }, { title: t('Typ'), dataIndex: 'type', key: 'type' },
+        { title: t('Základní URL'), dataIndex: 'base_url', key: 'base_url' }, { title: t('Šablona odkazu'), dataIndex: 'url_template', key: 'url_template' },
+        { title: '', key: 'actions', width: 230 },
+      ]);
+      const openEdit = (r = null) => Object.assign(edit, { open: true, id: r ? r.id : null, name: r ? r.name : '', type: r ? r.type : 'other',
+        base_url: r ? r.base_url || '' : '', url_template: r ? r.url_template || '' : '' });
+      const save = async () => {
+        if (!edit.name.trim()) return message.warning(t('Název je povinný.'));
+        saving.value = true;
+        try {
+          const data = { name: edit.name.trim(), type: edit.type.trim() || 'other', base_url: edit.base_url.trim() || null, url_template: edit.url_template.trim() || null };
+          await mutate([edit.id ? { table: 'issue_trackers', action: 'update', filter: { id: edit.id }, data } : { table: 'issue_trackers', action: 'insert', data }]);
+          message.success(t('Tracker uložen')); edit.open = false; lookups.loaded = false; ui.version++;
+        } catch (e) { message.error(errText(e)); } finally { saving.value = false; }
+      };
+      const askActivate = (r) => Object.assign(act, { open: true, id: r.id, name: r.name, repoint: true });
+      const activate = async () => {
+        saving.value = true;
+        try {
+          const r = await post({ op: 'command', payload: { name: 'trackers.activate', params: { id: act.id, repoint: act.repoint } } });
+          const res = r.result || r;
+          message.success(`${t('Výchozí tracker nastaven')}${act.repoint ? ` · ${t('Přesunuto úkolů')}: ${res.issues_moved ?? 0}, ${t('sloučeno')}: ${res.issues_merged ?? 0}` : ''}`);
+          act.open = false; lookups.loaded = false; ui.version++;
+        } catch (e) { message.error(errText(e)); } finally { saving.value = false; }
+      };
+      return { rows, loading, saving, edit, act, columns, openEdit, save, askActivate, activate, t };
+    },
+  };
+
   // ── Documentation pages (MCP, API) ─────────────────────────────────────────
   const apiUrl = () => new URL(API, location.href).href;
   const DocPage = {
@@ -1303,9 +1390,9 @@
   };
 
   // ── Shell + root ───────────────────────────────────────────────────────────
-  const PAGES = ['dashboard', 'worklogs', 'rates', 'users', 'mcp', 'api'];
+  const PAGES = ['dashboard', 'worklogs', 'rates', 'users', 'trackers', 'mcp', 'api'];
   const Shell = {
-    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, RatesPage, UsersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
+    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, RatesPage, UsersPage, TrackersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
     template: `
       <div class="shell">
         <div class="body">
@@ -1319,6 +1406,7 @@
             <div class="nav-item" :class="{ active: page === 'worklogs' }" @click="go('worklogs')"><span class="ms">table_rows</span><span class="label">{{ t('Záznamy') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'rates' }" @click="go('rates')"><span class="ms">payments</span><span class="label">{{ t('Sazby') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'users' }" @click="go('users')"><span class="ms">group</span><span class="label">{{ t('Uživatelé') }}</span></div>
+            <div v-if="admin" class="nav-item" :class="{ active: page === 'trackers' }" @click="go('trackers')"><span class="ms">link</span><span class="label">{{ t('Trackery') }}</span></div>
             <div class="nav-sep"></div>
             <div class="nav-item" :class="{ active: page === 'mcp' }" @click="go('mcp')"><span class="ms">hub</span><span class="label">MCP</span></div>
             <div class="nav-item" :class="{ active: page === 'api' }" @click="go('api')"><span class="ms">api</span><span class="label">API</span></div>
@@ -1345,6 +1433,7 @@
             <WorklogsPage v-else-if="page === 'worklogs'" />
             <RatesPage v-else-if="page === 'rates'" />
             <UsersPage v-else-if="page === 'users'" />
+            <TrackersPage v-else-if="page === 'trackers'" />
             <DocPage v-else :kind="page" :key="page" />
           </div>
         </div>
@@ -1377,12 +1466,12 @@
       watch(() => auth.user, (u) => {
         if (!u) { if (route.value !== 'login') location.hash = '#/login'; }
         else {
-          if (!PAGES.includes(route.value) || ((route.value === 'rates' || route.value === 'users') && u.role !== 'admin')) location.hash = '#/dashboard';
+          if (!PAGES.includes(route.value) || ((route.value === 'rates' || route.value === 'users' || route.value === 'trackers') && u.role !== 'admin')) location.hash = '#/dashboard';
           consumeDeepLink();
         }
       }, { immediate: true });
       // admin-only page: send everyone else back to the overview, also when the URL is typed by hand
-      watch(route, (r) => { if (auth.user && (r === 'rates' || r === 'users') && auth.user.role !== 'admin') location.hash = '#/dashboard'; });
+      watch(route, (r) => { if (auth.user && (r === 'rates' || r === 'users' || r === 'trackers') && auth.user.role !== 'admin') location.hash = '#/dashboard'; });
       const locale = computed(() => (lang.value === 'cs' ? csLocale : undefined));
       const antTheme = computed(() => {
         const dark = theme.value === 'dark';

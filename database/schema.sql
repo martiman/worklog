@@ -30,7 +30,9 @@ CREATE TABLE issue_trackers (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(100) NOT NULL UNIQUE,              -- e.g. 'Jira Trafin'
   type VARCHAR(30) NOT NULL DEFAULT 'jira',       -- 'jira' | 'other'
-  base_url VARCHAR(255) NULL                      -- e.g. https://firma.atlassian.net
+  base_url VARCHAR(255) NULL,                     -- e.g. https://firma.atlassian.net
+  url_template VARCHAR(255) NULL,                 -- issue link, {base} and {key}; NULL = {base}/browse/{key}
+  is_default TINYINT(1) NOT NULL DEFAULT 0        -- the tracker new issues go to (exactly one)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- What the time is reported against (reporting dimension).

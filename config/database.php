@@ -9,6 +9,9 @@ declare(strict_types=1);
 /** Hourly rate (CZK) used for everyone without an own rate in user_rates. */
 $defaultHourlyRate = 100;
 
+/** Link to an issue in its tracker: url_template ({base}, {key}), default {base}/browse/{key}; NULL when the tracker has no base_url. */
+$issueUrl = "CASE WHEN t.base_url IS NULL THEN NULL ELSE REPLACE(REPLACE(COALESCE(t.url_template, '{base}/browse/{key}'), '{base}', t.base_url), '{key}', i.external_key) END";
+
 $scoped = static function (array $masks): array {
     // Users get own rows only (placeholder bound from their token); unscoped roles (admin) get the variant without it.
     foreach ($masks as &$mask) {
@@ -49,7 +52,7 @@ return [
     'masks' => $scoped([
         'reports.worklogs' => [
             'sql' => 'SELECT w.id, w.started_at, w.user_id, u.display_name, w.issue_id, i.external_key AS issue,
-                             CONCAT(t.base_url, \'/browse/\', i.external_key) AS url,
+                             ' . $issueUrl . ' AS url,
                              COALESCE(i.project_id, w.project_id) AS project_id, p.code AS project,
                              w.seconds, w.description
                       FROM worklogs w
@@ -90,7 +93,7 @@ return [
             'description' => 'Total logged seconds per project in the period [from, to); project comes from the issue or the worklog.',
         ],
         'reports.byIssue' => [
-            'sql' => 'SELECT i.id AS issue_id, i.external_key, CONCAT(t.base_url, \'/browse/\', i.external_key) AS url, SUM(w.seconds) AS seconds, COUNT(*) AS entries
+            'sql' => 'SELECT i.id AS issue_id, i.external_key, ' . $issueUrl . ' AS url, SUM(w.seconds) AS seconds, COUNT(*) AS entries
                       FROM worklogs w JOIN issues i ON i.id = w.issue_id JOIN issue_trackers t ON t.id = i.tracker_id
                       WHERE w.started_at >= :from AND w.started_at < :to
                         {SCOPE}
@@ -163,6 +166,7 @@ return [
     // Setting a password is the built-in op auth.admin.change-password.
     'command_roles' => [
         'worklogs.log' => ['admin', 'user', 'user_costs'],
+        'trackers.activate' => ['admin'],
         'users.create' => ['admin'],
         'users.update' => ['admin'],
         'users.delete' => ['admin'],
@@ -225,7 +229,7 @@ return [
                 }
                 $trackerName = trim((string)($p['tracker'] ?? ''));
                 $tracker = $trackerName === ''
-                    ? ($rows($ctx, 'SELECT id, name FROM issue_trackers ORDER BY id LIMIT 1', [])[0] ?? null)
+                    ? ($rows($ctx, 'SELECT id, name FROM issue_trackers ORDER BY is_default DESC, id LIMIT 1', [])[0] ?? null)
                     : ($rows($ctx, 'SELECT id, name FROM issue_trackers WHERE name = :n', ['n' => $trackerName])[0] ?? null);
                 if ($tracker === null) {
                     throw $fail('NOT_FOUND', 'Issue tracker is not registered (an admin adds it in issue_trackers).', 404);
@@ -235,9 +239,8 @@ return [
                 if ($issue === null) {
                     $prefix = substr($key, 0, (int)strrpos($key, '-'));
                     $project = $rows($ctx, 'SELECT id FROM projects WHERE UPPER(code) = :c', ['c' => $prefix])[0] ?? null;
-                    $db->exec('INSERT INTO issues (tracker_id, project_id, external_key) VALUES (:t, :p, :k)',
-                        ['t' => $tracker['id'], 'p' => $project['id'] ?? null, 'k' => $key]);
-                    $issue = $rows($ctx, 'SELECT id FROM issues WHERE tracker_id = :t AND external_key = :k', ['t' => $tracker['id'], 'k' => $key])[0];
+                    $issue = ['id' => $db->insertReturningId('INSERT INTO issues (tracker_id, project_id, external_key) VALUES (:t, :p, :k)',
+                        ['t' => $tracker['id'], 'p' => $project['id'] ?? null, 'k' => $key])];
                 }
                 $issueId = (int)$issue['id'];
                 if ($externalId !== null) {
@@ -249,12 +252,57 @@ return [
                         return ['id' => (int)$dup['id'], 'issue_id' => $issueId, 'tracker' => $tracker['name'], 'key' => $key, 'created' => false];
                     }
                 }
-                $db->exec('INSERT INTO worklogs (user_id, issue_id, started_at, seconds, description, external_id, created_at, created_by)
+                $id = $db->insertReturningId('INSERT INTO worklogs (user_id, issue_id, started_at, seconds, description, external_id, created_at, created_by)
                            VALUES (:u, :i, :s, :sec, :d, :e, :now, :cb)',
                     ['u' => $userId, 'i' => $issueId, 's' => $started, 'sec' => $seconds, 'd' => $description === '' ? null : $description,
                      'e' => $externalId, 'now' => date('Y-m-d H:i:s'), 'cb' => $me ?: null]);
-                $id = (int)($rows($ctx, 'SELECT MAX(id) AS id FROM worklogs WHERE issue_id = :i AND user_id = :u', ['i' => $issueId, 'u' => $userId])[0]['id'] ?? 0);
                 return ['id' => $id, 'issue_id' => $issueId, 'tracker' => $tracker['name'], 'key' => $key, 'created' => true];
+            },
+            // Switch the default tracker (the one new issues go to). With repoint=true the existing issues of the other trackers
+            // move to it as well (keys are the same in both systems): worklogs of an issue that already exists there are merged into it.
+            'trackers.activate' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($fail, $rows): array {
+                $id = (int)($p['id'] ?? 0);
+                $tracker = $rows($ctx, 'SELECT id, name FROM issue_trackers WHERE id = :id', ['id' => $id])[0] ?? null;
+                if ($tracker === null) {
+                    throw $fail('NOT_FOUND', 'Issue tracker does not exist.', 404);
+                }
+                $repoint = !empty($p['repoint']);
+                $db = $ctx->database();
+                $own = !$db->isInTransaction();
+                if ($own) {
+                    $db->beginTransaction();
+                }
+                try {
+                    $db->exec('UPDATE issue_trackers SET is_default = CASE WHEN id = :id THEN 1 ELSE 0 END', ['id' => $id]);
+                    $moved = 0;
+                    $merged = 0;
+                    if ($repoint) {
+                        $merged = (int)($rows($ctx, 'SELECT COUNT(*) AS n FROM issues s WHERE s.tracker_id <> :id
+                            AND EXISTS (SELECT 1 FROM issues t WHERE t.tracker_id = :id2 AND t.external_key = s.external_key)', ['id' => $id, 'id2' => $id])[0]['n'] ?? 0);
+                        $moved = (int)($rows($ctx, 'SELECT COUNT(*) AS n FROM issues WHERE tracker_id <> :id', ['id' => $id])[0]['n'] ?? 0) - $merged;
+                        // 1) worklogs of duplicates go to the issue that already exists in the target tracker
+                        $db->exec('UPDATE worklogs SET issue_id = (SELECT t.id FROM issues t JOIN issues s ON s.external_key = t.external_key
+                                     WHERE t.tracker_id = :id AND s.id = worklogs.issue_id)
+                                   WHERE issue_id IN (SELECT s.id FROM issues s WHERE s.tracker_id <> :id2
+                                     AND EXISTS (SELECT 1 FROM issues t WHERE t.tracker_id = :id3 AND t.external_key = s.external_key))',
+                            ['id' => $id, 'id2' => $id, 'id3' => $id]);
+                        // 2) the now unused duplicates go away
+                        $db->exec('DELETE FROM issues WHERE tracker_id <> :id
+                                   AND external_key IN (SELECT external_key FROM (SELECT external_key FROM issues WHERE tracker_id = :id2) x)',
+                            ['id' => $id, 'id2' => $id]);
+                        // 3) everything else moves over
+                        $db->exec('UPDATE issues SET tracker_id = :id WHERE tracker_id <> :id2', ['id' => $id, 'id2' => $id]);
+                    }
+                    if ($own) {
+                        $db->commit();
+                    }
+                } catch (\Throwable $e) {
+                    if ($own && $db->isInTransaction()) {
+                        $db->rollback();
+                    }
+                    throw $e;
+                }
+                return ['id' => $id, 'name' => $tracker['name'], 'is_default' => true, 'repointed' => $repoint, 'issues_moved' => $moved, 'issues_merged' => $merged];
             },
             'users.create' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($roles, $fail, $rows): array {
                 $login = trim((string)($p['login'] ?? ''));

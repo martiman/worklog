@@ -104,9 +104,8 @@
   const toggleLang = () => setLang(lang.value === 'cs' ? 'en' : 'cs');
 
   // ── theme ──────────────────────────────────────────────────────────────────
-  const theme = ref(document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
-  const setTheme = (v) => { theme.value = v; localStorage.setItem('wl_theme', v); document.documentElement.setAttribute('data-theme', v); };
-  const toggleTheme = () => setTheme(theme.value === 'dark' ? 'light' : 'dark');
+  // Light theme only (dark mode disabled).
+  const theme = ref('light');
 
   // Czech texts for Ant Design components (the CDN build ships no locale files); English is the library default.
   const csLocale = {
@@ -343,9 +342,6 @@
     template: `
       <div class="login-wrap">
         <div class="prefs">
-          <button class="icon-btn" style="width:40px;height:40px" @click="toggleTheme" :title="theme === 'dark' ? t('Světlý režim') : t('Tmavý režim')">
-            <span class="ms">{{ theme === 'dark' ? 'light_mode' : 'dark_mode' }}</span>
-          </button>
           <span class="lang" @click="toggleLang">{{ lang === 'cs' ? 'English' : 'Čeština' }}</span>
         </div>
         <div class="login-card">
@@ -374,7 +370,7 @@
         catch (e) { error.value = e.code === 'AUTH_INVALID_CREDENTIALS' ? t('Nesprávné jméno nebo heslo.') : errText(e); }
         finally { busy.value = false; }
       };
-      return { user, pass, busy, error, submit, theme, lang, toggleTheme, toggleLang };
+      return { user, pass, busy, error, submit, theme, lang, toggleLang };
     },
   };
 
@@ -1420,7 +1416,6 @@
               <template #overlay>
                 <a-menu :selectable="false">
                   <a-menu-item key="password" @click="ui.pwOpen = true"><span class="ms" style="font-size:18px">lock</span>&nbsp; {{ t('Změnit heslo') }}</a-menu-item>
-                  <a-menu-item key="theme" @click="toggleTheme"><span class="ms" style="font-size:18px">{{ theme === 'dark' ? 'light_mode' : 'dark_mode' }}</span>&nbsp; {{ theme === 'dark' ? t('Světlý režim') : t('Tmavý režim') }}</a-menu-item>
                   <a-menu-item key="lang" @click="toggleLang"><span class="ms" style="font-size:18px">translate</span>&nbsp; {{ lang === 'cs' ? 'English' : 'Čeština' }}</a-menu-item>
                   <a-menu-item key="logout" @click="doLogout"><span class="ms" style="font-size:18px">logout</span>&nbsp; {{ t('Odhlásit se') }}</a-menu-item>
                 </a-menu>
@@ -1447,7 +1442,7 @@
       const user = computed(() => auth.user);
       const go = (p) => { location.hash = '#/' + p; };
       const toggleSidebar = () => { ui.collapsed = !ui.collapsed; localStorage.setItem('wl_sidebar', ui.collapsed ? 'closed' : 'open'); };
-      return { ui, user, admin: computed(() => isAdmin()), go, initials, openModal, toggleSidebar, theme, lang, toggleTheme, toggleLang, doLogout: () => logout(true) };
+      return { ui, user, admin: computed(() => isAdmin()), go, initials, openModal, toggleSidebar, theme, lang, toggleLang, doLogout: () => logout(true) };
     },
   };
 

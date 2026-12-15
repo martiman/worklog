@@ -213,3 +213,6 @@ body { background: var(--bg); color: var(--text); font-family: Roboto, Arial, sa
 .inl-input { width: 100%; min-width: 90px; font: inherit; color: inherit; background: var(--surface, #fff); border: 1px solid #f5b800; border-radius: 6px; padding: 3px 8px; outline: 0; box-shadow: 0 0 0 3px rgba(245,184,0,.18); }
 .inl-input.k-description { min-width: 320px; }
 .inl-input.k-seconds { text-align: right; }
+
+.summary-table .weekend { background: rgba(0,0,0,.03); }
+.summary-table .ant-table-tbody > tr > td, .summary-table .ant-table-thead > tr > th { padding: 6px 8px; }

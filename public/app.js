@@ -50,7 +50,7 @@
     'Členové': 'Members', 'Projekty': 'Projects', '× dny': '× days', '× měsíce': '× months', '(hodiny)': '(hours)',
     'Člen': 'Member', 'Projekt': 'Project', 'Celkem': 'Total', 'Úkol': 'Issue',
     // entries grid
-    'Export CSV': 'Export CSV', 'Všichni členové': 'All members', 'Hledat v úkolu a popisu': 'Search issue and description',
+    'Export CSV': 'Export CSV', 'Sumář': 'Summary', 'Úkolů:': 'Issues:', 'Celkem (h)': 'Total (h)', 'Všichni členové': 'All members', 'Hledat v úkolu a popisu': 'Search issue and description',
     'Záznamů:': 'Entries:', 'Celkem:': 'Total:', 'Datum a čas': 'Date and time', 'Délka': 'Duration', 'Popis': 'Description',
     'Upravit': 'Edit', 'Smazat': 'Delete', '{n} záznamů': '{n} entries',
     'Tento měsíc': 'This month', 'Minulý měsíc': 'Last month', 'Posledních 30 dní': 'Last 30 days', 'Posledních 6 měsíců': 'Last 6 months',
@@ -957,6 +957,116 @@
   };
 
   // ── Hourly rates (admin) ───────────────────────────────────────────────────
+  // ── Summary: ticket rows × day columns ─────────────────────────────────────
+  const SummaryPage = {
+    template: `
+      <div>
+        <div class="page-head">
+          <h1>{{ t('Sumář') }}</h1>
+          <span class="grow"></span>
+          <a-button @click="exportCsv" :disabled="!rows.length"><template #icon><span class="ms" style="font-size:18px">download</span></template>&nbsp;{{ t('Export CSV') }}</a-button>
+        </div>
+        <div class="filters">
+          <a-range-picker v-model:value="range" format="DD.MM.YYYY" :allow-clear="false" :presets="presets" />
+          <a-select v-if="admin" v-model:value="userFilter" style="width:220px" show-search option-filter-prop="label" allow-clear
+                    :placeholder="t('Všichni členové')" :options="userOptions" />
+          <a-input-search v-model:value="search" :placeholder="t('Hledat v úkolu a popisu')" allow-clear style="width:260px" />
+        </div>
+        <div class="total-bar"><span>{{ t('Úkolů:') }} <b>{{ rows.length }}</b></span><span>{{ t('Celkem:') }} <b>{{ fmtH(grand) }}</b></span></div>
+        <a-table class="summary-table" :columns="columns" :data-source="rows" :loading="loading" row-key="key" size="small" :pagination="false"
+                 :scroll="{ x: 'max-content' }">
+          <template #bodyCell="{ column, record, text }">
+            <template v-if="column.key === 'issue'">
+              <a v-if="record.url && record.issue" :href="record.url" target="_blank" rel="noopener">{{ record.issue }}</a>
+              <span v-else>{{ record.issue || '—' }}</span>
+            </template>
+            <template v-else-if="column.key === 'total'"><b>{{ cell(text) }}</b></template>
+            <template v-else>{{ cell(text) }}</template>
+          </template>
+          <template #summary>
+            <a-table-summary fixed>
+              <a-table-summary-row class="total-row">
+                <a-table-summary-cell :index="0"><b>{{ t('Celkem') }}</b></a-table-summary-cell>
+                <a-table-summary-cell :index="1" align="right"><b>{{ cell(grand) }}</b></a-table-summary-cell>
+                <a-table-summary-cell v-for="(d, i) in days" :key="d" :index="i + 2" align="right">{{ cell(dayTotals[d]) }}</a-table-summary-cell>
+              </a-table-summary-row>
+            </a-table-summary>
+          </template>
+        </a-table>
+      </div>`,
+    setup() {
+      const admin = computed(() => isAdmin());
+      const range = ref([dayjs().startOf('month'), dayjs()]);
+      const presets = computed(() => [
+        { label: t('Tento měsíc'), value: [dayjs().startOf('month'), dayjs()] },
+        { label: t('Minulý měsíc'), value: [dayjs().subtract(1, 'month').startOf('month'), dayjs().subtract(1, 'month').endOf('month')] },
+        { label: t('Posledních 30 dní'), value: [dayjs().subtract(29, 'day'), dayjs()] },
+      ]);
+      const userFilter = ref(undefined), search = ref('');
+      const data = ref([]), loading = ref(false);
+      const load = async () => {
+        loading.value = true;
+        try { data.value = await loadWorklogs(range.value[0].format('YYYY-MM-DD'), range.value[1].add(1, 'day').format('YYYY-MM-DD')); }
+        catch (e) { message.error(errText(e)); } finally { loading.value = false; }
+      };
+      watch(range, load);
+      watch(() => ui.version, load);
+      onMounted(load);
+
+      const userOptions = computed(() => {
+        const m = new Map(); data.value.forEach((r) => m.set(r.user_id, r.display_name));
+        return [...m].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'cs'));
+      });
+      const filtered = computed(() => {
+        const q = search.value.trim().toLowerCase();
+        return data.value.filter((r) => (!userFilter.value || r.user_id === userFilter.value)
+          && (!q || (r.issue || '').toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q)));
+      });
+      const days = computed(() => {
+        const out = []; let d = range.value[0].startOf('day'); const end = range.value[1].startOf('day');
+        while (!d.isAfter(end) && out.length < 366) { out.push(d.format('YYYY-MM-DD')); d = d.add(1, 'day'); }
+        return out;
+      });
+      const rows = computed(() => {
+        const m = new Map();
+        filtered.value.forEach((r) => {
+          const key = r.issue_id ? 'i' + r.issue_id : 'p' + (r.project_id || 0);
+          let o = m.get(key);
+          if (!o) { o = { key, issue: r.issue || '', url: r.url, total: 0, days: {} }; m.set(key, o); }
+          const d = r.started_at.slice(0, 10);
+          o.total += r.seconds; o.days[d] = (o.days[d] || 0) + r.seconds;
+        });
+        return [...m.values()].map((o) => ({ ...o, ...Object.fromEntries(Object.entries(o.days).map(([d, s]) => ['d_' + d, s])) }))
+          .sort((a, b) => b.total - a.total || a.issue.localeCompare(b.issue, 'cs', { numeric: true }));
+      });
+      const grand = computed(() => rows.value.reduce((s, r) => s + r.total, 0));
+      const dayTotals = computed(() => {
+        const o = {}; rows.value.forEach((r) => Object.entries(r.days).forEach(([d, s]) => { o[d] = (o[d] || 0) + s; })); return o;
+      });
+      const cell = (s) => (s ? fmtH2(s) : '');
+      const columns = computed(() => [
+        { title: t('Úkol'), key: 'issue', dataIndex: 'issue', width: 110, fixed: 'left' },
+        { title: t('Celkem (h)'), key: 'total', dataIndex: 'total', width: 90, align: 'right', fixed: 'left' },
+        ...days.value.map((d) => {
+          const dt = dayjs(d), we = dt.day() === 0 || dt.day() === 6;
+          return { title: dt.format('D.M.') + ' ' + dt.format('dd'), key: 'd_' + d, dataIndex: 'd_' + d, width: 62, align: 'right', className: we ? 'weekend' : '' };
+        }),
+      ]);
+      const exportCsv = () => {
+        const esc = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+        const head = [t('Úkol'), t('Celkem (h)'), ...days.value];
+        const lines = rows.value.map((r) => [r.issue, cell(r.total), ...days.value.map((d) => cell(r.days[d]))].map(esc).join(';'));
+        lines.push([t('Celkem'), cell(grand.value), ...days.value.map((d) => cell(dayTotals.value[d]))].map(esc).join(';'));
+        const blob = new Blob(['﻿' + [head.map(esc).join(';'), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        const el = document.createElement('a');
+        el.href = URL.createObjectURL(blob);
+        el.download = `sumar_${range.value[0].format('YYYY-MM-DD')}_${range.value[1].format('YYYY-MM-DD')}.csv`;
+        document.body.appendChild(el); el.click(); el.remove(); URL.revokeObjectURL(el.href);
+      };
+      return { admin, range, presets, userFilter, search, userOptions, loading, rows, days, grand, dayTotals, columns, cell, fmtH, exportCsv };
+    },
+  };
+
   const RatesPage = {
     template: `
       <div>
@@ -1386,9 +1496,9 @@
   };
 
   // ── Shell + root ───────────────────────────────────────────────────────────
-  const PAGES = ['dashboard', 'worklogs', 'rates', 'users', 'trackers', 'mcp', 'api'];
+  const PAGES = ['dashboard', 'worklogs', 'summary', 'rates', 'users', 'trackers', 'mcp', 'api'];
   const Shell = {
-    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, RatesPage, UsersPage, TrackersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
+    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, SummaryPage, RatesPage, UsersPage, TrackersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
     template: `
       <div class="shell">
         <div class="body">
@@ -1400,6 +1510,7 @@
             <button class="fab" @click="openModal()" :title="t('Nový záznam')"><span class="plus"><span class="ms">add</span></span><span class="label">{{ t('Nový záznam') }}</span></button>
             <div class="nav-item" :class="{ active: page === 'dashboard' }" @click="go('dashboard')"><span class="ms">dashboard</span><span class="label">{{ t('Přehled') }}</span></div>
             <div class="nav-item" :class="{ active: page === 'worklogs' }" @click="go('worklogs')"><span class="ms">table_rows</span><span class="label">{{ t('Záznamy') }}</span></div>
+            <div class="nav-item" :class="{ active: page === 'summary' }" @click="go('summary')"><span class="ms">calendar_view_month</span><span class="label">{{ t('Sumář') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'rates' }" @click="go('rates')"><span class="ms">payments</span><span class="label">{{ t('Sazby') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'users' }" @click="go('users')"><span class="ms">group</span><span class="label">{{ t('Uživatelé') }}</span></div>
             <div v-if="admin" class="nav-item" :class="{ active: page === 'trackers' }" @click="go('trackers')"><span class="ms">link</span><span class="label">{{ t('Trackery') }}</span></div>
@@ -1426,6 +1537,7 @@
             <QuickAdd v-if="page === 'dashboard' || page === 'worklogs'" />
             <DashboardPage v-if="page === 'dashboard'" />
             <WorklogsPage v-else-if="page === 'worklogs'" />
+            <SummaryPage v-else-if="page === 'summary'" />
             <RatesPage v-else-if="page === 'rates'" />
             <UsersPage v-else-if="page === 'users'" />
             <TrackersPage v-else-if="page === 'trackers'" />

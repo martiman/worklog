@@ -56,6 +56,16 @@ Open `https://<domain>/worklog/` (locally: `php -S 127.0.0.1:8099 -t public` and
 - **Entries:** a table with a from–to filter, search, sorting, paging and CSV export (semicolons, UTF-8 with BOM, for Excel). New, edit and delete in modal windows. A duration is written as e.g. `1h 30m`, `45m`, `1:30`; an unknown task key (e.g. `APS-2232`) is created automatically.
 - A user sees and edits only their own entries; an admin sees all of them and can assign them to anyone.
 
+## Reminder about missing entries (optional)
+
+Built on the Shape **Notify** module, no custom mail code: the mask `notify.missingDays` (config/database.php) lists, per opted-in active user, the workdays (Mon–Fri) of the last 7 days without any worklog; the rule `missing_entries` mails each person their own list, at most once per `repeat_days` (7).
+
+- **Per user, opt-in:** everyone chooses in the profile menu (*Upozornění e-mailem*) — an address turns it on, an empty one turns it off. Nobody is mailed before they enter an address.
+- **Setup (once):** run `database/migrations/2026-12-missing-entries-reminder.sql` (adds `users.notify_email` and the `notification_outbox` table), then add the block from `config/env.example.php` to the **server's** `config/env.local.php` (SMTP transport + `cron_key`). The SMTP password lives only there, never in git; without the block nothing runs.
+- **Delivery without cron:** `api.php` delivers due mails after the reply is sent and evaluates the rule at most once an hour (`Shape\Notify\NotifyRunner::runAfterResponse`). Optionally call `https://<host>/cron.php?key=<cron_key>` from an uptime monitor every few hours (wrong key → 403).
+- **Test:** `WL_TEST_DB_PORT=3391 WL_TEST_DB_PASS=… php tools/test-reminder.php` (throw-away MySQL/MariaDB database).
+- Public holidays are not known; a holiday looks like a missing day (the mail says so).
+
 ## Data model
 
 | Table | Purpose |

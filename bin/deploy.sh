@@ -28,7 +28,7 @@ if [ -n "${WORKLOG_ENV_LOCAL:-}" ]; then
   grep -qE "CHANGE-ME|FILL-IN" "$WORKLOG_ENV_LOCAL" && { echo "$WORKLOG_ENV_LOCAL still contains placeholders" >&2; exit 1; }
   cp "$WORKLOG_ENV_LOCAL" "$STAGE/config/env.local.php"
 fi
-cp public/api.php public/app.js public/app.css public/docs.js "$STAGE/"
+cp public/api.php public/cron.php public/app.js public/app.css public/docs.js "$STAGE/"
 # Frontend: cache-bust app files with a build stamp.
 V="$(date +%s)"
 sed -e "s#app.js\"#app.js?v=$V\"#" -e "s#app.css\"#app.css?v=$V\"#" -e "s#docs.js\"#docs.js?v=$V\"#" public/index.html > "$STAGE/index.html"

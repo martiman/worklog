@@ -9,6 +9,7 @@ CREATE TABLE users (
   display_name VARCHAR(200) NOT NULL,
   role VARCHAR(20) NOT NULL DEFAULT 'user',       -- 'user' | 'admin'
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  notify_email VARCHAR(190) NULL,                 -- address for the missing-entries reminder; NULL/empty = reminder off (opt-in)
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -100,4 +101,21 @@ CREATE TABLE login_attempts (
   created_at INT NOT NULL,
   KEY ix_login_attempts_login (login_key, created_at),
   KEY ix_login_attempts_ip (ip, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Queue of e-mail notifications (Shape Notify); see migrations/2026-12-missing-entries-reminder.sql
+CREATE TABLE notification_outbox (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  rule        VARCHAR(64)  NOT NULL,
+  recipient   VARCHAR(190) NOT NULL,
+  dedupe_key  CHAR(64)     NOT NULL,
+  subject     VARCHAR(255) NOT NULL,
+  body_text   TEXT NOT NULL,
+  body_html   TEXT NULL,
+  status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts    INT NOT NULL DEFAULT 0,
+  last_error  TEXT NULL,
+  created_at  DATETIME NOT NULL,
+  sent_at     DATETIME NULL,
+  INDEX idx_outbox_dedupe (rule, recipient, dedupe_key, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -74,6 +74,10 @@
     'Nové heslo musí mít alespoň 8 znaků.': 'The new password must have at least 8 characters.', 'Nová hesla se neshodují.': 'The new passwords do not match.',
     'Nové heslo musí být jiné než současné.': 'The new password must differ from the current one.',
     'Současné heslo není správné.': 'The current password is incorrect.', 'Heslo bylo změněno': 'Password changed',
+    // reminder about missing entries
+    'Upozornění e-mailem': 'E-mail reminder', 'Upozornění na chybějící záznamy': 'Reminder about missing entries',
+    'Pokud za pracovní den (po–pá) v posledním týdnu nemáte žádný záznam, pošleme vám jednou týdně připomínku. Zadejte e-mailovou adresu; prázdná adresa = upozornění vypnuto.': 'If you have no entry for a workday (Mon–Fri) in the last week, we send you a reminder at most once a week. Enter an e-mail address; empty = reminder off.',
+    'E-mailová adresa': 'E-mail address', 'Upozornění uloženo': 'Reminder saved', 'Upozornění vypnuto': 'Reminder turned off', 'Neplatná e-mailová adresa.': 'Invalid e-mail address.', 'Uložit': 'Save',
     // rates + costs
     'Sazby': 'Rates', 'Hodinové sazby': 'Hourly rates', 'Aktuální sazby': 'Current rates', 'Historie sazeb': 'Rate history',
     'Sazba platí pro záznamy od zvoleného data. Kdo nemá vlastní sazbu, počítá se s výchozí sazbou {rate}.': 'A rate applies to entries from the chosen date. Anyone without their own rate is costed at the default rate {rate}.',
@@ -242,7 +246,7 @@
   const errText = (e) => (e && e.hint ? `${e.message} ${e.hint}` : (e && e.message) || t('Chyba'));
 
   // ── shared state (lookups, ui) ─────────────────────────────────────────────
-  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, prefill: null, rate: { open: false, record: null }, user: { open: false, record: null }, pwOpen: false, version: 0 });
+  const ui = reactive({ collapsed: localStorage.getItem('wl_sidebar') !== 'open', modal: { open: false, record: null }, prefill: null, rate: { open: false, record: null }, user: { open: false, record: null }, pwOpen: false, notifyOpen: false, version: 0 });
   const lookups = reactive({ issues: [], projects: [], users: [], rates: [], trackerId: null, loaded: false });
   async function loadLookups() {
     const [issues, projects, trackers] = await Promise.all([
@@ -1255,6 +1259,43 @@
   };
 
 
+  // ── Reminder (e-mail) modal: own address for the missing-entries reminder, empty = off ───────────────
+  const NotifyModal = {
+    template: `
+      <a-modal :open="ui.notifyOpen" :title="t('Upozornění na chybějící záznamy')" :confirm-loading="saving" :ok-text="t('Uložit')" :cancel-text="t('Zrušit')"
+               width="460px" centered destroy-on-close :mask-closable="false" @ok="save" @cancel="close">
+        <p style="margin-bottom:12px">{{ t('Pokud za pracovní den (po–pá) v posledním týdnu nemáte žádný záznam, pošleme vám jednou týdně připomínku. Zadejte e-mailovou adresu; prázdná adresa = upozornění vypnuto.') }}</p>
+        <a-form layout="vertical" @submit.prevent="save">
+          <a-form-item :label="t('E-mailová adresa')">
+            <a-input v-model:value="mail" type="email" autocomplete="email" :disabled="loading" placeholder="jmeno@firma.cz" />
+          </a-form-item>
+          <a-alert v-if="error" type="error" :message="error" show-icon />
+          <input type="submit" hidden />
+        </a-form>
+      </a-modal>`,
+    setup() {
+      const mail = ref(''), saving = ref(false), loading = ref(false), error = ref('');
+      watch(() => ui.notifyOpen, async (open) => {
+        if (!open) return;
+        error.value = ''; mail.value = ''; loading.value = true;
+        try { const r = await post({ op: 'command', payload: { name: 'profile.notify.get', params: {} } }); mail.value = ((r.result || r).notify_email) || ''; }
+        catch (e) { error.value = errText(e); } finally { loading.value = false; }
+      });
+      const close = () => { ui.notifyOpen = false; };
+      const save = async () => {
+        error.value = ''; saving.value = true;
+        try {
+          const v = mail.value.trim();
+          await post({ op: 'command', payload: { name: 'profile.notify.set', params: { notify_email: v } } });
+          message.success(v ? t('Upozornění uloženo') : t('Upozornění vypnuto'));
+          close();
+        } catch (e) { error.value = e.code === 'VALIDATION_ERROR' ? t('Neplatná e-mailová adresa.') : errText(e); }
+        finally { saving.value = false; }
+      };
+      return { ui, mail, saving, loading, error, save, close, t };
+    },
+  };
+
   // ── Users (admin): list, create, change role / name / active, reset password, delete ─────────────────
   const ROLES = () => [
     { value: 'user', label: t('Člen týmu') },
@@ -1498,7 +1539,7 @@
   // ── Shell + root ───────────────────────────────────────────────────────────
   const PAGES = ['dashboard', 'worklogs', 'summary', 'rates', 'users', 'trackers', 'mcp', 'api'];
   const Shell = {
-    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, SummaryPage, RatesPage, UsersPage, TrackersPage, WorklogModal, RateModal, UserModal, PasswordModal, DocPage },
+    components: { Brand, QuickAdd, DashboardPage, WorklogsPage, SummaryPage, RatesPage, UsersPage, TrackersPage, WorklogModal, RateModal, UserModal, PasswordModal, NotifyModal, DocPage },
     template: `
       <div class="shell">
         <div class="body">
@@ -1527,6 +1568,7 @@
               <template #overlay>
                 <a-menu :selectable="false">
                   <a-menu-item key="password" @click="ui.pwOpen = true"><span class="ms" style="font-size:18px">lock</span>&nbsp; {{ t('Změnit heslo') }}</a-menu-item>
+                  <a-menu-item key="notify" @click="ui.notifyOpen = true"><span class="ms" style="font-size:18px">notifications</span>&nbsp; {{ t('Upozornění e-mailem') }}</a-menu-item>
                   <a-menu-item key="lang" @click="toggleLang"><span class="ms" style="font-size:18px">translate</span>&nbsp; {{ lang === 'cs' ? 'English' : 'Čeština' }}</a-menu-item>
                   <a-menu-item key="logout" @click="doLogout"><span class="ms" style="font-size:18px">logout</span>&nbsp; {{ t('Odhlásit se') }}</a-menu-item>
                 </a-menu>
@@ -1548,6 +1590,7 @@
         <RateModal />
         <UserModal />
         <PasswordModal />
+        <NotifyModal />
       </div>`,
     props: { page: String },
     setup() {

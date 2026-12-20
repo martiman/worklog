@@ -28,7 +28,7 @@ final class ShapeApp
      * Read-only admin masks for audit_log are generated automatically when
      * the table is present (see _shape.audit_log_table detection below).
      */
-    private const SECRET_TABLES_BASELINE = ['users', 'refresh_tokens', 'audit_log'];
+    private const SECRET_TABLES_BASELINE = ['users', 'refresh_tokens', 'audit_log', 'notification_outbox'];
 
     /**
      * Build config from PHP entity classes (code-first).
@@ -1258,8 +1258,8 @@ final class ShapeApp
             $config = self::ensureTenantProvisionCommand($config, $tenancy);
         }
 
-        // security: 'strict' — secure-by-default preset (TOKEN-EXCHANGE.md /
-        // TISCLOUD-SHAPE-EXTRACTION-PLAN §4). Runs again after the DB-mode
+        // security: 'strict' — secure-by-default preset (see
+        // docs/shape/TOKEN-EXCHANGE.md). Runs again after the DB-mode
         // admin-mask merge; here it covers the entity-first path.
         self::validateStrictSecurity($config);
 

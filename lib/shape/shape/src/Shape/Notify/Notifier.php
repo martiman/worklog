@@ -45,6 +45,9 @@ use ShapeRuntime\Core\Database;
  *   'delay_seconds'    => 120,            // hold the mail this long before it may be sent
  *   'coalesce_key'     => 'issue_key',    // result column; rows sharing its value merge into ONE pending mail per recipient
  *   'exclude_actor'    => 'updated_by',   // (true = `updated_by`) rows the recipient changed themselves are dropped
+ *   'subject_many'     => '{count} changes on {coalesce}',   // subject when the mail holds more than one row
+ *   'render'           => fn(string $rule, array $rows, int $total, int $more, string $ckey): array => [...],   // own layout: ['subject','text','html']
+ *   'push'             => true,           // no mask: the rule is fed by Notifier::push()
  *   'recipient_filter' => ['mask' => 'notify.allows', 'params' => ['kind' => 'comment']],   // run AS the recipient; no row = skipped
  * and on the notifications block: 'skip_log' => true records every skipped recipient with a reason code.
  */
@@ -61,8 +64,8 @@ final class Notifier
      */
     public function __construct(
         private readonly Database $db,
-        private readonly BatchExecutor $executor,
-        private readonly LoginService $login,
+        private readonly ?BatchExecutor $executor,
+        private readonly ?LoginService $login,
         private readonly MailerInterface $mailer,
         private readonly array $config,
         private readonly array $usersConfig = [],
@@ -92,6 +95,9 @@ final class Notifier
                 continue;
             }
             $rule = is_array($rule) ? $rule : [];
+            if (($rule['push'] ?? false) === true && (string)($rule['mask'] ?? '') === '') {
+                continue;   // push-only rule: fed by push(), nothing to evaluate
+            }
             $r = ['queued' => 0, 'skipped' => 0, 'merged' => 0, 'skips' => [], 'errors' => []];
             try {
                 foreach ($this->batches($name, $rule) as $batch) {
@@ -117,6 +123,54 @@ final class Notifier
             $summary['merged'] += $r['merged'];
         }
         return $summary;
+    }
+
+    /**
+     * Feed a rule from application code instead of a mask: "this person should hear about these rows". Uses the rule's
+     * template, `delay_seconds`, `coalesce_key` (merging with a still-pending mail), `repeat_days` de-duplication and
+     * `subject_many`, so an app with its own event capture gets the queue, retries and transports without a mask.
+     * Declare such rules with `'push' => true` (no `mask`); set `repeat_days => 0` when every event must mail.
+     *
+     * @param list<array<string, mixed>> $rows the items (one row per change)
+     * @param string|null $coalesce value of the coalesce group (e.g. the issue key); default: the first row's `coalesce_key` column value
+     * @param int|null $delaySeconds overrides the rule's `delay_seconds` for this call
+     * @return 'queued'|'merged'|'skipped'
+     */
+    public function push(string $rule, string $to, array $rows, ?string $coalesce = null, ?int $delaySeconds = null): string
+    {
+        $cfg = $this->pushRule($rule);
+        $to = trim($to);
+        if ($rows === [] || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
+            return 'skipped';
+        }
+        $col = (string)($cfg['coalesce_key'] ?? '');
+        $ckey = $coalesce ?? ($col !== '' ? self::cell($rows[0][$col] ?? null) : '');
+        $rows = array_values($rows);
+        if ($delaySeconds !== null) {
+            $cfg['delay_seconds'] = max(0, $delaySeconds);   // per call, e.g. a delay kept in the app's settings
+        }
+        return $this->queueGroup($rule, $cfg, ['to' => $to, 'rows' => $rows, 'total' => count($rows), 'more' => 0, 'ckey' => $ckey], false);
+    }
+
+    /**
+     * Record that a recipient was deliberately left out (reason code of your choice, e.g. `pref_off`). Written once per
+     * `repeat_days` per rule + recipient + reason + item set; needs the extended outbox columns.
+     *
+     * @param list<array<string, mixed>> $rows
+     */
+    public function skip(string $rule, string $to, string $reason, array $rows = []): void
+    {
+        $this->recordSkip($rule, $to, $reason, $this->pushRule($rule), $rows);
+    }
+
+    /** @return array<string, mixed> */
+    private function pushRule(string $rule): array
+    {
+        $rules = is_array($this->config['rules'] ?? null) ? $this->config['rules'] : [];
+        if (!isset($rules[$rule]) || !is_array($rules[$rule])) {
+            throw new \InvalidArgumentException("Unknown notification rule '{$rule}'.");
+        }
+        return $rules[$rule];
     }
 
     /**
@@ -255,8 +309,8 @@ final class Notifier
         }
         $t = $this->db->quoteIdentifier($this->outbox());
         $this->db->exec(
-            "INSERT INTO {$t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, created_at) VALUES (:r, :to, :k, :s, '', NULL, 'skipped', 0, :why, :now)",
-            ['r' => $name, 'to' => $to, 'k' => $key, 's' => mb_substr($name, 0, 255), 'why' => $reason, 'now' => $this->now()]
+            "INSERT INTO {$t} (rule, recipient, dedupe_key, subject, body_text, body_html, status, attempts, skip_reason, rows_json, created_at) VALUES (:r, :to, :k, :s, '', NULL, 'skipped', 0, :why, :j, :now)",
+            ['r' => $name, 'to' => $to, 'k' => $key, 's' => mb_substr($name, 0, 255), 'why' => $reason, 'j' => json_encode(array_slice($rows, 0, self::MAX_ROWS_CAP), JSON_UNESCAPED_UNICODE), 'now' => $this->now()]
         );
     }
 
@@ -389,6 +443,9 @@ final class Notifier
      */
     private function batches(string $name, array $rule): \Generator
     {
+        if ($this->executor === null || $this->login === null) {
+            throw new \LogicException('Rules with a mask need the executor and login service (this Notifier was built for push() only).');
+        }
         $mask = (string)($rule['mask'] ?? '');
         if ($mask === '') {
             throw new \InvalidArgumentException("Rule '{$name}' needs a 'mask'.");
@@ -579,8 +636,17 @@ final class Notifier
      */
     private function render(string $name, array $rule, array $rows, int $total, int $more, string $ckey = ''): array
     {
+        if (isset($rule['render']) && is_callable($rule['render'])) {
+            // Custom layout: the app builds subject + bodies from the (merged) rows itself.
+            $m = ($rule['render'])($name, $rows, $total, $more, $ckey);
+            if (!is_array($m) || !isset($m['subject'], $m['text'])) {
+                throw new \UnexpectedValueException("Rule '{$name}': 'render' must return ['subject' =>, 'text' =>, 'html' =>].");
+            }
+            return ['subject' => MimeMessage::cleanHeader((string)$m['subject']), 'text' => (string)$m['text'], 'html' => (string)($m['html'] ?? '')];
+        }
         $vars = ['count' => (string)$total, 'rule' => $name, 'coalesce' => $ckey];
-        $subject = MimeMessage::cleanHeader(self::interpolate((string)($rule['subject'] ?? '{rule}: {count}'), $vars));
+        $tpl = $total > 1 && isset($rule['subject_many']) ? (string)$rule['subject_many'] : (string)($rule['subject'] ?? '{rule}: {count}');
+        $subject = MimeMessage::cleanHeader(self::interpolate($tpl, $vars));
         $intro = self::interpolate((string)($rule['intro'] ?? ''), $vars);
         $outro = self::interpolate((string)($rule['outro'] ?? ''), $vars);
 

@@ -22,4 +22,10 @@ return [
         'refresh_tokens_table' => 'refresh_tokens',
         'assignable_roles'     => ['user', 'admin'],
     ],
+    // Reminder about missing entries (optional; nothing is sent while this block is absent). The SMTP password lives ONLY here, never in git.
+    // 'notifications' => [
+    //     'transport' => ['driver' => 'smtp', 'host' => 'smtp.example.com', 'port' => 587, 'encryption' => 'tls',
+    //                     'user' => 'noreply@example.com', 'pass' => 'CHANGE-ME', 'from' => 'noreply@example.com', 'from_name' => 'Worklog'],
+    //     'cron_key' => 'CHANGE-ME',   // php -r 'echo bin2hex(random_bytes(16));'  -> https://<host>/cron.php?key=...
+    // ],
 ];

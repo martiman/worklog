@@ -35,3 +35,14 @@ use Shape\ShapeRouter;
 
 $config = ShapeApp::fromDatabase($root . '/config/database.php');
 ShapeRouter::run($config, 'worklog');
+
+// Reminder mails without a cron: after the reply is out, deliver due mails and (at most once an hour) evaluate the rules.
+// Does nothing until config/env.local.php defines a real mail transport (notifications.transport.driver = smtp).
+if (($config['notifications']['transport']['driver'] ?? 'log') !== 'log') {
+    $stamp = sys_get_temp_dir() . '/worklog-notify-' . md5($root) . '.stamp';
+    $due = !is_file($stamp) || time() - (int)@filemtime($stamp) >= 3600;
+    if ($due) {
+        @touch($stamp);
+    }
+    \Shape\Notify\NotifyRunner::runAfterResponse($config, ['enqueue' => $due, 'limit' => 10, 'max_seconds' => 8]);
+}

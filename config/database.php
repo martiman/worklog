@@ -25,7 +25,26 @@ return [
     // Brute-force protection: 8 failed logins per name / 40 per IP in 15 minutes -> HTTP 429 (needs the login_attempts table).
     // Behind a reverse proxy add its address to 'trusted_proxies' in env.local.php, otherwise all clients share one IP.
     'auth' => ['login_throttle' => ['enabled' => true]],
-    'secret_tables' => ['login_attempts'],   // login names and IPs: never exposed through the API
+    'secret_tables' => ['login_attempts', 'notification_outbox'],   // login names / IPs / queued mails: never exposed through the API
+    // Reminder about missing entries (Shape Notify). Mail goes out only when the server's config/env.local.php defines
+    // notifications.transport (smtp) + notifications.cron_key; without it nothing runs. Each user opts in by entering an address
+    // (profile menu). The rule runs the mask below once as an admin context and mails each person their own row.
+    'notifications' => [
+        'max_attempts' => 3,
+        'rules' => [
+            'missing_entries' => [
+                'mask' => 'notify.missingDays',
+                'to' => ['column' => 'notify_email', 'run_as' => ['role' => 'admin']],
+                'key' => 'user_id',          // one fingerprint per person: repeated at most every repeat_days, whatever the days are
+                'repeat_days' => 7,
+                'subject' => 'Chybějící zápisy v pracovním výkazu',
+                'intro' => "Za posledních 7 dní nemáte v pracovním výkazu zapsaný žádný záznam v těchto pracovních dnech:\n(víkendy se nepočítají; pokud jste měli volno, zprávu ignorujte).",
+                'outro' => 'Upozornění vypnete v aplikaci: jméno vlevo dole → Upozornění e-mailem (prázdná adresa = vypnuto).',
+                'columns' => ['display_name', 'missing_days', 'days'],
+                'labels' => ['display_name' => 'Jméno', 'missing_days' => 'Počet dní', 'days' => 'Dny bez záznamu'],
+            ],
+        ],
+    ],
     'access' => [
         // Everyone logged in can read the catalogue and work with worklogs.
         // user = hours only; user_costs = the same plus the cost of their own hours; admin = everything.
@@ -144,6 +163,23 @@ return [
             'roles' => ['admin', 'user', 'user_costs'],
             'description' => 'Total logged seconds per issue key for the given tracker (name) and a list of keys, all time, whole team. Keys without worklogs are not returned.',
         ],
+        // Reminder source: one row per active user who opted in (notify_email) and has workdays (Mon-Fri) in the last 7 days
+        // without any worklog (days before the account existed do not count). Admin context only: it lists other people's rows.
+        'notify.missingDays' => [
+            'sql' => "SELECT u.id AS user_id, u.notify_email, u.display_name, COUNT(*) AS missing_days,
+                             GROUP_CONCAT(CONCAT(ELT(WEEKDAY(d.day) + 1, 'po', 'út', 'st', 'čt', 'pá', 'so', 'ne'), ' ', DATE_FORMAT(d.day, '%e. %c.')) ORDER BY d.day SEPARATOR ', ') AS days
+                      FROM users u
+                      JOIN (SELECT CURDATE() - INTERVAL n DAY AS day FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7) x) d
+                        ON WEEKDAY(d.day) < 5 AND d.day >= DATE(u.created_at)
+                      WHERE u.is_active = 1 AND u.notify_email IS NOT NULL AND u.notify_email <> ''
+                        AND NOT EXISTS (SELECT 1 FROM worklogs w WHERE w.user_id = u.id AND w.started_at >= d.day AND w.started_at < d.day + INTERVAL 1 DAY)
+                      GROUP BY u.id, u.notify_email, u.display_name
+                      ORDER BY u.id",
+            'params' => [],
+            'roles' => ['admin'],
+            'row_scopes' => false,   // deliberate: lists everyone's rows (admin context only)
+            'description' => 'Reminder feed: per opted-in active user the workdays (Mon-Fri) of the last 7 days without any worklog (count + list). Used by the notifications rule missing_entries.',
+        ],
         'lookup.defaultRate' => [
             'sql' => 'SELECT ' . $defaultHourlyRate . ' AS hourly_rate',
             'params' => [],
@@ -174,6 +210,8 @@ return [
         'users.create' => ['admin'],
         'users.update' => ['admin'],
         'users.delete' => ['admin'],
+        'profile.notify.get' => ['admin', 'user', 'user_costs'],
+        'profile.notify.set' => ['admin', 'user', 'user_costs'],
     ],
     'commands' => (static function (): array {
         $roles = ['user', 'user_costs', 'admin'];
@@ -360,6 +398,18 @@ return [
                     $db->exec('UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = :id AND revoked_at IS NULL', ['id' => $id]);
                 }
                 return ['id' => $id, 'display_name' => $name, 'role' => $role, 'is_active' => (bool)$active];
+            },
+            // Own reminder address (opt-in): empty = reminder off. Only the caller's own row is touched.
+            'profile.notify.get' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($rows, $self): array {
+                return ['notify_email' => (string)($rows($ctx, 'SELECT notify_email FROM users WHERE id = :id', ['id' => $self($ctx)])[0]['notify_email'] ?? '')];
+            },
+            'profile.notify.set' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($fail, $self): array {
+                $mail = trim((string)($p['notify_email'] ?? ''));
+                if ($mail !== '' && (strlen($mail) > 190 || filter_var($mail, FILTER_VALIDATE_EMAIL) === false)) {
+                    throw $fail('VALIDATION_ERROR', 'Enter a valid e-mail address, or leave it empty to turn the reminder off.');
+                }
+                $ctx->database()->exec('UPDATE users SET notify_email = :m WHERE id = :id', ['m' => $mail === '' ? null : $mail, 'id' => $self($ctx)]);
+                return ['notify_email' => $mail];
             },
             'users.delete' => static function (array $p, \ShapeRuntime\Core\CommandContext $ctx) use ($fail, $find, $otherActiveAdmins, $self, $rows): array {
                 $id = (int)($p['id'] ?? 0);

@@ -22,6 +22,9 @@ $scoped = static function (array $masks): array {
 };
 
 return [
+    // Brute-force protection: 8 failed logins per name / 40 per IP in 15 minutes -> HTTP 429 (needs the login_attempts table).
+    // Behind a reverse proxy add its address to 'trusted_proxies' in env.local.php, otherwise all clients share one IP.
+    'auth' => ['login_throttle' => ['enabled' => true]],
     'access' => [
         // Everyone logged in can read the catalogue and work with worklogs.
         // user = hours only; user_costs = the same plus the cost of their own hours; admin = everything.

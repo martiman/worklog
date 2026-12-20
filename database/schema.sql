@@ -91,3 +91,13 @@ CREATE TABLE user_rates (
   UNIQUE KEY uq_user_rates_user_from (user_id, valid_from),
   CONSTRAINT fk_user_rates_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Failed-login throttling (Shape auth.login_throttle, enabled in config/database.php); see migrations/2026-12-login-throttle.sql
+CREATE TABLE login_attempts (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  login_key VARCHAR(190) NOT NULL,
+  ip VARCHAR(45) NOT NULL,
+  created_at INT NOT NULL,
+  KEY ix_login_attempts_login (login_key, created_at),
+  KEY ix_login_attempts_ip (ip, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
